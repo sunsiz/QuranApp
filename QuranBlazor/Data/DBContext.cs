@@ -1,6 +1,7 @@
 ﻿using SQLite;
 using System.Diagnostics;
 using Microsoft.Data.Sqlite;
+using QuranBlazor.Services;
 
 namespace QuranBlazor.Data
 {
@@ -39,9 +40,36 @@ namespace QuranBlazor.Data
         private async Task InitializeAsync()
         {
             // Create database and Tables
-            if (!File.Exists(_dbPath)) await CopyFileToAppDataDirectory();
+            var isNewDatabase = !File.Exists(_dbPath);
+            if (isNewDatabase) await CopyFileToAppDataDirectory();
             _conn = new SQLiteAsyncConnection(_dbPath,
                 SQLiteOpenFlags.ReadWrite | SQLiteOpenFlags.Create | SQLiteOpenFlags.SharedCache);
+
+            var version = await DatabaseContentUpdater.GetVersionAsync(_conn).ConfigureAwait(false);
+            if (string.IsNullOrEmpty(version))
+            {
+                version = isNewDatabase ? DatabaseContentUpdater.BundledVersion :
+                    Preferences.Get(PreferenceKeys.DatabaseVersion, "2.1");
+                await _conn.ExecuteAsync("INSERT INTO ContentVersion (Id, Version) VALUES (1, ?)", version).ConfigureAwait(false);
+            }
+
+            if (DatabaseContentUpdater.CompareVersions(DatabaseContentUpdater.BundledVersion, version) > 0)
+            {
+                var bundledPath = Path.Combine(FileSystem.CacheDirectory, $"quran-bundled-{Guid.NewGuid():N}.db");
+                try
+                {
+                    using var source = await OpenBundledDatabaseAsync().ConfigureAwait(false);
+                    using (var destination = File.Create(bundledPath))
+                        await source.CopyToAsync(destination).ConfigureAwait(false);
+                    await DatabaseContentUpdater.ApplyAsync(_conn, bundledPath, DatabaseContentUpdater.BundledVersion).ConfigureAwait(false);
+                    version = await DatabaseContentUpdater.GetVersionAsync(_conn).ConfigureAwait(false);
+                }
+                finally
+                {
+                    if (File.Exists(bundledPath)) File.Delete(bundledPath);
+                }
+            }
+            Preferences.Set(PreferenceKeys.DatabaseVersion, version);
 
             try
             {
@@ -100,33 +128,58 @@ namespace QuranBlazor.Data
 
         private async Task CopyFileToAppDataDirectory()
         {
-            var filename = @"quran.db";
-            var targetPath = Path.Combine(FileSystem.Current.AppDataDirectory, filename);
+            var targetPath = _dbPath;
             if (File.Exists(targetPath))
             {
                 Debug.WriteLine($"Target file already exists: {targetPath}");
                 return;
             }
 
+            var tempPath = $"{targetPath}.{Guid.NewGuid():N}.tmp";
             try
             {
-                Stream sourceStream;
-#if WINDOWS
-                sourceStream = File.OpenRead(Path.Combine(AppContext.BaseDirectory, filename));
-#else
-                sourceStream = await Microsoft.Maui.Storage.FileSystem.Current.OpenAppPackageFileAsync(filename).ConfigureAwait(false);
-#endif
-                using (sourceStream)
-                {
-                    using var targetStream = new FileStream(targetPath, FileMode.CreateNew, FileAccess.Write);
+                using var sourceStream = await OpenBundledDatabaseAsync().ConfigureAwait(false);
+                using (var targetStream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write))
                     await sourceStream.CopyToAsync(targetStream).ConfigureAwait(false);
-                    Debug.WriteLine("File copied successfully");
-                }
+                File.Move(tempPath, targetPath);
+                Debug.WriteLine("File copied successfully");
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"An error occurred: {ex.Message}");
+                Debug.WriteLine($"An error occurred: {ex}");
+                throw;
             }
+            finally
+            {
+                if (File.Exists(tempPath)) File.Delete(tempPath);
+            }
+        }
+
+        private static async Task<Stream> OpenBundledDatabaseAsync()
+        {
+            const string filename = "quran.db";
+#if WINDOWS
+            return File.OpenRead(Path.Combine(AppContext.BaseDirectory, filename));
+#else
+            return await FileSystem.Current.OpenAppPackageFileAsync(filename).ConfigureAwait(false);
+#endif
+        }
+
+        public async Task<string> GetContentVersionAsync()
+        {
+            await EnsureInitializedAsync().ConfigureAwait(false);
+            return await DatabaseContentUpdater.GetVersionAsync(_conn).ConfigureAwait(false);
+        }
+
+        public async Task ApplyContentUpdateAsync(string sourcePath, string version, int suraCount, int ayaCount)
+        {
+            await EnsureInitializedAsync().ConfigureAwait(false);
+            if (suraCount <= 0 || ayaCount <= 0)
+                throw new InvalidDataException("The update manifest does not specify valid content counts.");
+            await DatabaseContentUpdater.ApplyAsync(_conn, sourcePath, version, suraCount, ayaCount).ConfigureAwait(false);
+            var installedVersion = await DatabaseContentUpdater.GetVersionAsync(_conn).ConfigureAwait(false);
+            Preferences.Set(PreferenceKeys.DatabaseVersion, installedVersion);
+            _suraNameCache = null;
         }
 
         public async Task<List<Sura>> GetSuraListAsync()
@@ -154,7 +207,8 @@ namespace QuranBlazor.Data
             if (aya == null) return -1;
             
             await EnsureInitializedAsync().ConfigureAwait(false);
-            var result = await _conn.UpdateAsync(aya).ConfigureAwait(false);
+            var result = await _conn.ExecuteAsync("UPDATE Aya SET IsFavorite = ?, HasNote = ? WHERE Id = ?",
+                aya.IsFavorite, aya.HasNote, aya.Id).ConfigureAwait(false);
             Debug.WriteLine($"UpdateAya result: {result}");
             return result;
         }
@@ -240,7 +294,7 @@ namespace QuranBlazor.Data
             await EnsureInitializedAsync().ConfigureAwait(false);
             var aya = await _conn.Table<Aya>().FirstOrDefaultAsync(a => a.SuraId == suraId && a.AyaId == ayaId).ConfigureAwait(false);
             aya.IsFavorite = false;
-            var result = await _conn.UpdateAsync(aya).ConfigureAwait(false);
+            var result = await _conn.ExecuteAsync("UPDATE Aya SET IsFavorite = ? WHERE Id = ?", false, aya.Id).ConfigureAwait(false);
             Debug.WriteLine("Delete favorite aya result is:" + result);
             return result;
         }
@@ -743,6 +797,12 @@ namespace QuranBlazor.Data
                 .Where(abc => abc.CollectionId == collectionId)
                 .CountAsync()
                 .ConfigureAwait(false);
+        }
+
+        public async Task<Dictionary<int, int>> GetCollectionAyaCountsAsync()
+        {
+            await EnsureInitializedAsync().ConfigureAwait(false);
+            return await CollectionCountQueries.GetCountsAsync(_conn).ConfigureAwait(false);
         }
 
         #endregion

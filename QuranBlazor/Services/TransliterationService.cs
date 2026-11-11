@@ -49,6 +49,8 @@ namespace QuranBlazor.Services
             }
         }
 
+        public static string ToLatinIfSelected(string text) => IsLatinScriptSelected ? ToLatin(text) : text;
+
         // To be used by components to know if they need to use ToCyrillic for search terms, for example
         public static bool IsLatinScriptSelected
         {
@@ -95,7 +97,7 @@ namespace QuranBlazor.Services
         private static readonly Dictionary<char, string> CyrillicToLatinMap = new()
         {
             { 'А', "A" }, { 'а', "a" }, { 'Б', "B" }, { 'б', "b" }, { 'Д', "D" }, { 'д', "d" },
-            { 'Э', "E" }, { 'э', "e" }, { 'Ф', "F" }, { 'ф', "f" }, { 'Г', "G" }, { 'г', "g" },
+            { 'Э', "E" }, { 'э', "e" }, { 'Е', "E" }, { 'е', "e" }, { 'Ф', "F" }, { 'ф', "f" }, { 'Г', "G" }, { 'г', "g" },
             { 'Ҳ', "H" }, { 'ҳ', "h" },  { 'И', "I" }, { 'и', "i" }, { 'Ж', "J" }, { 'ж', "j" },
             { 'К', "K" }, { 'к', "k" }, { 'Л', "L" }, { 'л', "l" }, { 'М', "M" }, { 'м', "m" },
             { 'Н', "N" }, { 'н', "n" }, { 'О', "O" }, { 'о', "o" }, { 'П', "P" }, { 'п', "p" },

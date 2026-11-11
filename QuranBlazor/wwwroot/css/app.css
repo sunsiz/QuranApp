@@ -417,6 +417,10 @@ h6 {
     --search-highlight-text: #ffffff;
     --sidebar-bg: #E8D5C4;
     --sidebar-bg-gradient: linear-gradient(180deg, #f8f5f2 0%, #f5efe9 50%, #f5eee6 100%);
+    --menu-text-color: #211a14;
+    --menu-active-bg: #e4d4c4;
+    --menu-hover-bg: #eadfd4;
+    --menu-icon-filter: brightness(0);
     --alert-danger-bg: #f8d7da;
     --alert-danger-border: #f5c6cb;
     --alert-danger-text: #721c24;
@@ -452,6 +456,10 @@ h6 {
     --search-highlight-text: #1a1a1a;
     --sidebar-bg: #8A6C50;
     --sidebar-bg-gradient: linear-gradient(180deg, #30261c 0%, #251f19 50%, #2e261b 100%);
+    --menu-text-color: #f8f5f1;
+    --menu-active-bg: #5b4530;
+    --menu-hover-bg: #493929;
+    --menu-icon-filter: brightness(0) invert(1);
     --alert-danger-bg: #4d2f2f;
     --alert-danger-border: #7d4649;
     --alert-danger-text: #f8c4c4;

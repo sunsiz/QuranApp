@@ -5,21 +5,52 @@ VisualStudioVersion = 17.7.34202.233
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "QuranBlazor", "QuranBlazor\QuranBlazor.csproj", "{02846FEB-E1A5-49C7-BDEF-EB337B5B9C70}"
 EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Tools", "Tools", "{07C2787E-EAC7-C090-1BA3-A61EC2A24D84}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CsvToSqlite", "Tools\CsvToSqlite\CsvToSqlite.csproj", "{1F334EA1-7AF1-42BD-B7BB-D713C67EAF64}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
+		Debug|x64 = Debug|x64
+		Debug|x86 = Debug|x86
 		Release|Any CPU = Release|Any CPU
+		Release|x64 = Release|x64
+		Release|x86 = Release|x86
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
 		{02846FEB-E1A5-49C7-BDEF-EB337B5B9C70}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{02846FEB-E1A5-49C7-BDEF-EB337B5B9C70}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{02846FEB-E1A5-49C7-BDEF-EB337B5B9C70}.Debug|Any CPU.Deploy.0 = Debug|Any CPU
+		{02846FEB-E1A5-49C7-BDEF-EB337B5B9C70}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{02846FEB-E1A5-49C7-BDEF-EB337B5B9C70}.Debug|x64.Build.0 = Debug|Any CPU
+		{02846FEB-E1A5-49C7-BDEF-EB337B5B9C70}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{02846FEB-E1A5-49C7-BDEF-EB337B5B9C70}.Debug|x86.Build.0 = Debug|Any CPU
 		{02846FEB-E1A5-49C7-BDEF-EB337B5B9C70}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{02846FEB-E1A5-49C7-BDEF-EB337B5B9C70}.Release|Any CPU.Build.0 = Release|Any CPU
 		{02846FEB-E1A5-49C7-BDEF-EB337B5B9C70}.Release|Any CPU.Deploy.0 = Release|Any CPU
+		{02846FEB-E1A5-49C7-BDEF-EB337B5B9C70}.Release|x64.ActiveCfg = Release|Any CPU
+		{02846FEB-E1A5-49C7-BDEF-EB337B5B9C70}.Release|x64.Build.0 = Release|Any CPU
+		{02846FEB-E1A5-49C7-BDEF-EB337B5B9C70}.Release|x86.ActiveCfg = Release|Any CPU
+		{02846FEB-E1A5-49C7-BDEF-EB337B5B9C70}.Release|x86.Build.0 = Release|Any CPU
+		{1F334EA1-7AF1-42BD-B7BB-D713C67EAF64}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{1F334EA1-7AF1-42BD-B7BB-D713C67EAF64}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{1F334EA1-7AF1-42BD-B7BB-D713C67EAF64}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{1F334EA1-7AF1-42BD-B7BB-D713C67EAF64}.Debug|x64.Build.0 = Debug|Any CPU
+		{1F334EA1-7AF1-42BD-B7BB-D713C67EAF64}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{1F334EA1-7AF1-42BD-B7BB-D713C67EAF64}.Debug|x86.Build.0 = Debug|Any CPU
+		{1F334EA1-7AF1-42BD-B7BB-D713C67EAF64}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{1F334EA1-7AF1-42BD-B7BB-D713C67EAF64}.Release|Any CPU.Build.0 = Release|Any CPU
+		{1F334EA1-7AF1-42BD-B7BB-D713C67EAF64}.Release|x64.ActiveCfg = Release|Any CPU
+		{1F334EA1-7AF1-42BD-B7BB-D713C67EAF64}.Release|x64.Build.0 = Release|Any CPU
+		{1F334EA1-7AF1-42BD-B7BB-D713C67EAF64}.Release|x86.ActiveCfg = Release|Any CPU
+		{1F334EA1-7AF1-42BD-B7BB-D713C67EAF64}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{1F334EA1-7AF1-42BD-B7BB-D713C67EAF64} = {07C2787E-EAC7-C090-1BA3-A61EC2A24D84}
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
 		SolutionGuid = {61A190D0-C91A-46AD-BF0F-57064BE535D3}

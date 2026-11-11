@@ -210,12 +210,7 @@
                 .ThenBy(c => c.CreatedDate)
                 .ToList();
             
-            // Load counts for each collection
-            collectionCounts.Clear();
-            foreach (var collection in collections)
-            {
-                collectionCounts[collection.Id] = await db.GetCollectionAyaCountAsync(collection.Id);
-            }
+            collectionCounts = await db.GetCollectionAyaCountsAsync();
         }
         catch (Exception ex)
         {
@@ -230,7 +225,7 @@
 
     private int GetCollectionCount(int collectionId)
     {
-        return collectionCounts.ContainsKey(collectionId) ? collectionCounts[collectionId] : 0;
+        return collectionCounts.TryGetValue(collectionId, out var count) ? count : 0;
     }
 
     private void CreateNewCollection()

@@ -25,17 +25,17 @@ dotnet build -c Release
 
 ```bash
 # Basic usage
-dotnet run --project Tools/CsvToSqlite/CsvToSqlite.csproj <input.csv> <output.db> [version]
+dotnet run --project Tools/CsvToSqlite/CsvToSqlite.csproj -- <input.csv> <template.db> <output.db> [version]
 
 # Example
-dotnet run --project Tools/CsvToSqlite/CsvToSqlite.csproj Uzbek_Meal20251111.csv quran.db 2025.11.11
+dotnet run --project Tools/CsvToSqlite/CsvToSqlite.csproj -- Tools/CsvToSqlite/Uzbek_Meal20261110.csv QuranBlazor/Resources/Raw/quran.db quran.db 2026.11.11
 ```
 
 Or use the compiled executable:
 
 ```bash
-cd Tools/CsvToSqlite/bin/Release/net9.0
-./CsvToSqlite.exe "C:\path\to\Uzbek_Meal20251111.csv" "quran.db" "2025.11.11"
+cd Tools/CsvToSqlite/bin/Release/net10.0
+./CsvToSqlite.exe "C:\path\to\input.csv" "C:\path\to\clean-template.db" "C:\path\to\quran.db" "2026.11.11"
 ```
 
 ### Output
@@ -87,13 +87,15 @@ The tool automatically:
 
 2. **Convert to SQLite**
    ```bash
-   dotnet run Uzbek_Meal20251111.csv quran.db 2025.11.11
+   dotnet run -- Uzbek_Meal20261110.csv ..\..\QuranBlazor\Resources\Raw\quran.db quran.db 2026.11.11
    ```
 
 3. **Upload Files**
    - Upload `quran.db` to hosting/CDN
    - Upload `quran.json` manifest
-   - Update app to point to new version
+   - Verify both public URLs return HTTP 200 and that the downloaded file matches the manifest's size and SHA256
+
+Use the clean bundled database as the template, never a database copied from a user's device. The converter rejects known user data and unexpected tables, requires every verse identifier exactly once, and vacuums the output. Publish the matching database and manifest together. The already-released app merges only Aya translation and comment fields; Sura metadata and application code cannot be updated through that older client. See [the detailed update guide](README_UPDATED.md).
 
 ## Publishing Database Updates
 

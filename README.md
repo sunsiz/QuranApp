@@ -33,7 +33,15 @@ A comprehensive Quran study tool, designed for the Uzbek language, leveraging th
 
 - **Database Integration**: Integrates with an existing database for a rich, detailed, and accurate source of Quranic text, translations, and comments.
 
+- **Content updates**: A store upgrade preserves the writable database. New app versions merge newer bundled Sura metadata and Aya translations into it; downloaded updates use the same transactional merge. Notes, favorites, collections, reading position, and Arabic verse text are preserved. A newer downloaded content version is never replaced by an older bundle.
+
 ## Update log
+
+### Unreleased
+* Merge newer bundled and downloaded content without replacing the user's database; validate content identifiers and persist the content version with the transaction.
+* Improve update errors for both Uzbek scripts and reject incomplete or personal-data-containing publishing templates.
+* Improve menu contrast in light and dark themes and load collection counts with a single grouped query.
+* The currently released app requires a reachable hosted update file; these app-side improvements require a future release.
 
 ### Version 2.2 (2026-10-30)
 * Migrated to .NET 10 and refreshed application dependencies.

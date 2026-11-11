@@ -1,6 +1,7 @@
 ﻿@page "/settings"
 @using QuranBlazor.Services
 @inject ExportService ExportService
+@inject DbContext db
 @inject DialogService Dialog
 @inject NavigationManager NavigationManager
 @implements IDisposable
@@ -241,8 +242,7 @@
         }
         
         // Initialize update service
-        // TODO: Replace with your actual update URL
-        updateService = new TranslationUpdateService("https://www.musulmonlar.com/wp-content/uploads/mealdb");
+        updateService = new TranslationUpdateService("https://www.musulmonlar.com/wp-content/uploads/mealdb", db);
         
         TransliterationService.OnScriptChanged += HandleScriptChanged;
         ThemeService.OnThemeChanged += HandleThemeChanged;
@@ -261,7 +261,7 @@
             
             if (!string.IsNullOrEmpty(error))
             {
-                updateMessage = TransliterationService.GetDisplayText($"Хатолик: {error}");
+                updateMessage = $"{TransliterationService.GetDisplayText("Хатолик")}: {TransliterationService.ToLatinIfSelected(error)}";
                 await Dialog.DisplayToast(updateMessage);
                 return;
             }
@@ -348,7 +348,7 @@
             {
                 await Dialog.DisplayAlert(
                     TransliterationService.GetDisplayText("Хатолик"),
-                    TransliterationService.GetDisplayText($"Янгиланишни ўрнатишда хатолик: {error}"),
+                    $"{TransliterationService.GetDisplayText("Янгиланишни ўрнатишда хатолик")}: {TransliterationService.ToLatinIfSelected(error)}",
                     TransliterationService.GetDisplayText("Яхши")
                 );
             }

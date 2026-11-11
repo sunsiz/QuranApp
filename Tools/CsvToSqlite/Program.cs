@@ -53,8 +53,15 @@ class Program
             return 1;
         }
 
+        if (string.Equals(Path.GetFullPath(templateDbPath), Path.GetFullPath(outputDbPath), StringComparison.OrdinalIgnoreCase))
+        {
+            Console.WriteLine("Error: The output database must be different from the template.");
+            return 1;
+        }
+
         try
         {
+            ValidateTemplate(templateDbPath);
             // Copy template database to output
             Console.WriteLine($"Copying template database...");
             Console.WriteLine($"  From: {templateDbPath}");
@@ -105,7 +112,7 @@ class Program
             Console.WriteLine($"         https://yourdomain.com/quran/quran.json");
             Console.WriteLine($"\n⚠ IMPORTANT: This database preserves all structure from the template.");
             Console.WriteLine($"            Only Aya translation fields (Text, Comment, DetailComment) were updated.");
-            Console.WriteLine($"            User data tables (Notes, BookmarkCollections, etc.) are NOT included.");
+            Console.WriteLine($"            Known user-data tables are empty in the validated template.");
 
             return 0;
         }
@@ -114,6 +121,25 @@ class Program
             Console.WriteLine($"\n✗ Error: {ex.Message}");
             Console.WriteLine(ex.StackTrace);
             return 1;
+        }
+    }
+
+    static void ValidateTemplate(string path)
+    {
+        using var db = new SQLiteConnection(path, SQLiteOpenFlags.ReadOnly);
+        var knownTables = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            { "Sura", "Aya", "Note", "BookmarkCollection", "AyaBookmarkCollection", "sqlite_sequence" };
+        var tables = db.Query<TableName>("SELECT name FROM sqlite_master WHERE type = 'table'");
+        if (tables.Any(table => !knownTables.Contains(table.Name)))
+            throw new InvalidDataException("The template contains unexpected tables. Use a clean bundled database.");
+        if (db.ExecuteScalar<int>("SELECT COUNT(*) FROM Aya WHERE IsFavorite != 0 OR HasNote != 0") != 0)
+            throw new InvalidDataException("The template contains personal favorite or note flags. Use a clean bundled database.");
+
+        foreach (var table in new[] { "Note", "BookmarkCollection", "AyaBookmarkCollection" })
+        {
+            var exists = db.ExecuteScalar<int>("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?", table) != 0;
+            if (exists && db.ExecuteScalar<int>($"SELECT COUNT(*) FROM \"{table}\"") != 0)
+                throw new InvalidDataException($"The template contains personal data in {table}. Use a clean bundled database.");
         }
     }
 
@@ -232,7 +258,12 @@ class Program
         Console.WriteLine($"  Translation updates to apply: {updates.Count}");
 
         // Open database and update Aya table
-        var db = new SQLiteConnection(dbPath);
+        using var db = new SQLiteConnection(dbPath);
+        var targetKeys = db.Table<Aya>().ToList().Select(a => (a.SuraId, a.AyaId)).ToHashSet();
+        var updateKeys = updates.Select(a => (a.SuraId, a.AyaId)).ToHashSet();
+        if (targetKeys.Count != db.Table<Aya>().Count() || updateKeys.Count != updates.Count ||
+            !targetKeys.SetEquals(updateKeys))
+            throw new InvalidDataException("CSV verse identifiers must match the template exactly, without duplicates.");
         
         int updatedCount = 0;
         int notFoundCount = 0;
@@ -288,6 +319,7 @@ class Program
             Console.WriteLine($"  Not found in database: {notFoundCount} ayas");
         }
 
+        db.Execute("VACUUM");
         db.Close();
 
         return new ImportStats
@@ -327,6 +359,11 @@ class Program
         var hash = sha256.ComputeHash(stream);
         return BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant();
     }
+}
+
+class TableName
+{
+    public string Name { get; set; } = "";
 }
 
 class ImportStats

@@ -1,23 +1,20 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text.Json;
+using QuranBlazor.Data;
 
 namespace QuranBlazor.Services
 {
-    /// <summary>
-    /// Service for checking and downloading translation database updates
-    /// </summary>
     public class TranslationUpdateService
     {
-        private static readonly HttpClient _httpClient = new()
-        {
-            Timeout = TimeSpan.FromMinutes(5)
-        };
+        private static readonly HttpClient _httpClient = new() { Timeout = TimeSpan.FromMinutes(5) };
         private readonly string _updateBaseUrl;
-        private const string ManifestFileName = "quran.json";
-        private const string DatabaseFileName = "quran.db";
+        private readonly DbContext _database;
 
-        public TranslationUpdateService(string updateBaseUrl)
+        public TranslationUpdateService(string updateBaseUrl, DbContext database)
         {
             _updateBaseUrl = updateBaseUrl.TrimEnd('/');
+            _database = database;
         }
 
         public class UpdateInfo
@@ -36,334 +33,107 @@ namespace QuranBlazor.Services
         {
             public long BytesDownloaded { get; set; }
             public long TotalBytes { get; set; }
-            public int ProgressPercentage => TotalBytes > 0 ? (int)((BytesDownloaded * 100) / TotalBytes) : 0;
+            public int ProgressPercentage => TotalBytes > 0 ? (int)Math.Min(100, BytesDownloaded * 100 / TotalBytes) : 0;
             public string Status { get; set; } = "";
         }
 
-        /// <summary>
-        /// Check if a new translation update is available
-        /// </summary>
         public async Task<(bool Available, UpdateInfo Info, string Error)> CheckForUpdateAsync()
         {
             try
             {
-                var currentVersion = GetCurrentDatabaseVersion();
-                var manifestUrl = $"{_updateBaseUrl}/{ManifestFileName}";
-
-                Debug.WriteLine($"Checking for updates at: {manifestUrl}");
-
-                var response = await _httpClient.GetAsync(manifestUrl);
-                
+                var currentVersion = await _database.GetContentVersionAsync().ConfigureAwait(false);
+                using var response = await _httpClient.GetAsync($"{_updateBaseUrl}/quran.json").ConfigureAwait(false);
                 if (!response.IsSuccessStatusCode)
-                {
-                    return (false, null, $"Failed to check for updates: HTTP {response.StatusCode}");
-                }
+                    return (false, null, $"Янгиланиш маълумотини олиб бўлмади (HTTP {(int)response.StatusCode}).");
 
-                var json = await response.Content.ReadAsStringAsync();
-                var updateInfo = System.Text.Json.JsonSerializer.Deserialize<UpdateInfo>(json, new System.Text.Json.JsonSerializerOptions
-                {
-                    PropertyNameCaseInsensitive = true
-                });
+                var json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                var info = JsonSerializer.Deserialize<UpdateInfo>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                if (info == null || string.IsNullOrWhiteSpace(info.Version) ||
+                    string.IsNullOrWhiteSpace(info.FileName) || info.FileName != Path.GetFileName(info.FileName) ||
+                    info.FileName.Contains('\\') || info.FileName.Contains('/') ||
+                    info.Size <= 0 || info.SuraCount <= 0 || info.AyaCount <= 0 ||
+                    info.Sha256 == null || info.Sha256.Length != 64 || !info.Sha256.All(Uri.IsHexDigit))
+                    return (false, null, "Янгиланиш маълумоти нотўғри.");
 
-                if (updateInfo == null)
-                {
-                    return (false, null, "Invalid update manifest");
-                }
-
-                // Compare versions
-                if (CompareVersions(updateInfo.Version, currentVersion) > 0)
-                {
-                    Debug.WriteLine($"Update available: {updateInfo.Version} (current: {currentVersion})");
-                    return (true, updateInfo, "");
-                }
-
-                Debug.WriteLine($"Already up to date: {currentVersion}");
-                return (false, updateInfo, "");
+                return (DatabaseContentUpdater.CompareVersions(info.Version, currentVersion) > 0, info, "");
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"Error checking for updates: {ex.Message}");
-                return (false, null, ex.Message);
+                Debug.WriteLine($"Error checking for updates: {ex}");
+                return (false, null, "Янгиланишни текшириб бўлмади. Интернет алоқасини текширинг.");
             }
         }
 
-        /// <summary>
-        /// Download and install translation update by merging Aya translations while preserving user data
-        /// </summary>
         public async Task<(bool Success, string Error)> DownloadAndInstallUpdateAsync(
-            UpdateInfo updateInfo,
-            IProgress<UpdateProgress> progress = null)
+            UpdateInfo updateInfo, IProgress<UpdateProgress> progress = null)
         {
-            var tempPath = "";
-            var backupPath = "";
-
+            var tempPath = Path.Combine(FileSystem.CacheDirectory, $"quran-update-{Guid.NewGuid():N}.db");
             try
             {
-                var dbPath = Path.Combine(FileSystem.AppDataDirectory, DatabaseFileName);
-                tempPath = Path.Combine(FileSystem.CacheDirectory, $"{DatabaseFileName}.tmp");
-                backupPath = Path.Combine(FileSystem.AppDataDirectory, $"{DatabaseFileName}.backup");
-
-                // Download to temp file
                 progress?.Report(new UpdateProgress { Status = "Юкланмоқда..." });
-                
-                var downloadUrl = $"{_updateBaseUrl}/{updateInfo.FileName}";
-                Debug.WriteLine($"Downloading from: {downloadUrl}");
+                using var response = await _httpClient.GetAsync(
+                    $"{_updateBaseUrl}/{updateInfo.FileName}", HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
+                if (!response.IsSuccessStatusCode)
+                    return (false, $"Янгиланиш файлини юклаб бўлмади (HTTP {(int)response.StatusCode}).");
 
-                using (var response = await _httpClient.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead))
+                await using (var content = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                await using (var file = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true))
                 {
-                    if (!response.IsSuccessStatusCode)
+                    var buffer = new byte[81920];
+                    long total = 0;
+                    int count;
+                    while ((count = await content.ReadAsync(buffer).ConfigureAwait(false)) > 0)
                     {
-                        return (false, $"Download failed: HTTP {response.StatusCode}");
+                        total += count;
+                        if (total > updateInfo.Size) throw new InvalidDataException("Downloaded file exceeds manifest size.");
+                        await file.WriteAsync(buffer.AsMemory(0, count)).ConfigureAwait(false);
+                        progress?.Report(new UpdateProgress { BytesDownloaded = total, TotalBytes = updateInfo.Size, Status = "Юкланмоқда..." });
                     }
-
-                    var totalBytes = response.Content.Headers.ContentLength ?? updateInfo.Size;
-                    
-                    using (var contentStream = await response.Content.ReadAsStreamAsync())
-                    using (var fileStream = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 8192, true))
-                    {
-                        var buffer = new byte[8192];
-                        long totalRead = 0;
-                        int bytesRead;
-
-                        while ((bytesRead = await contentStream.ReadAsync(buffer, 0, buffer.Length)) > 0)
-                        {
-                            await fileStream.WriteAsync(buffer, 0, bytesRead);
-                            totalRead += bytesRead;
-
-                            progress?.Report(new UpdateProgress
-                            {
-                                BytesDownloaded = totalRead,
-                                TotalBytes = totalBytes,
-                                Status = $"Юкланди: {FormatBytes(totalRead)} / {FormatBytes(totalBytes)}"
-                            });
-                        }
-                    }
+                    if (total != updateInfo.Size) throw new InvalidDataException("Downloaded file size does not match manifest.");
                 }
 
-                // Verify checksum
                 progress?.Report(new UpdateProgress { Status = "Текширилмоқда..." });
-                
-                var actualChecksum = CalculateSHA256(tempPath);
-                if (!actualChecksum.Equals(updateInfo.Sha256, StringComparison.OrdinalIgnoreCase))
+                await using (var file = File.OpenRead(tempPath))
                 {
-                    File.Delete(tempPath);
-                    return (false, "Checksum verification failed - файл бузилган");
+                    var hash = Convert.ToHexString(await SHA256.HashDataAsync(file).ConfigureAwait(false));
+                    if (!hash.Equals(updateInfo.Sha256, StringComparison.OrdinalIgnoreCase))
+                        return (false, "Янгиланиш файли текширувдан ўтмади.");
                 }
 
-                Debug.WriteLine("Checksum verified successfully");
-
-                // Backup current database
-                progress?.Report(new UpdateProgress { Status = "Заҳиралаш..." });
-                
-                if (File.Exists(dbPath))
-                {
-                    if (File.Exists(backupPath))
-                    {
-                        File.Delete(backupPath);
-                    }
-                    File.Copy(dbPath, backupPath); // Use Copy instead of Move so we can still access it
-                    Debug.WriteLine("Current database backed up");
-                }
-
-                // Merge translations from downloaded database into existing database
                 progress?.Report(new UpdateProgress { Status = "Таржималар янгиланмоқда..." });
-                
-                var mergeResult = MergeTranslations(tempPath, dbPath);
-                if (!mergeResult.Success)
-                {
-                    // Restore backup on merge failure
-                    if (File.Exists(backupPath))
-                    {
-                        File.Copy(backupPath, dbPath, overwrite: true);
-                    }
-                    return (false, $"Merge failed: {mergeResult.Error}");
-                }
-
-                Debug.WriteLine($"Merged {mergeResult.UpdatedCount} Aya translations");
-
-                // Update version preference
-                Preferences.Set(PreferenceKeys.DatabaseVersion, updateInfo.Version);
+                await _database.ApplyContentUpdateAsync(tempPath, updateInfo.Version, updateInfo.SuraCount, updateInfo.AyaCount).ConfigureAwait(false);
                 Preferences.Set(PreferenceKeys.DatabaseUpdateDate, DateTime.Now.ToString("o"));
-
-                Debug.WriteLine($"Update installed successfully: {updateInfo.Version}");
-
-                // Clean up backup and temp after successful install
-                if (File.Exists(backupPath))
-                {
-                    File.Delete(backupPath);
-                }
-                if (File.Exists(tempPath))
-                {
-                    File.Delete(tempPath);
-                }
-
                 return (true, "");
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"Error installing update: {ex.Message}");
-
-                // Cleanup temp file
-                if (!string.IsNullOrEmpty(tempPath) && File.Exists(tempPath))
-                {
-                    try { File.Delete(tempPath); } catch { }
-                }
-
-                // Restore backup if exists
-                if (!string.IsNullOrEmpty(backupPath) && File.Exists(backupPath))
-                {
-                    try
-                    {
-                        var dbPath = Path.Combine(FileSystem.AppDataDirectory, DatabaseFileName);
-                        File.Copy(backupPath, dbPath, overwrite: true);
-                        Debug.WriteLine("Database restored from backup");
-                    }
-                    catch (Exception restoreEx)
-                    {
-                        Debug.WriteLine($"Failed to restore backup: {restoreEx.Message}");
-                    }
-                }
-
-                return (false, ex.Message);
-            }
-        }
-
-        /// <summary>
-        /// Merge Aya translations from source database to target database while preserving user data
-        /// </summary>
-        private (bool Success, string Error, int UpdatedCount) MergeTranslations(string sourceDbPath, string targetDbPath)
-        {
-            SQLite.SQLiteConnection sourceDb = null;
-            SQLite.SQLiteConnection targetDb = null;
-            
-            try
-            {
-                sourceDb = new SQLite.SQLiteConnection(sourceDbPath);
-                targetDb = new SQLite.SQLiteConnection(targetDbPath);
-
-                // Get all Ayas from source (new translations)
-                var sourceAyas = sourceDb.Table<Data.Aya>().ToList();
-                
-                Debug.WriteLine($"Source database contains {sourceAyas.Count} Ayas");
-
-                int updatedCount = 0;
-
-                targetDb.BeginTransaction();
-                try
-                {
-                    foreach (var sourceAya in sourceAyas)
-                    {
-                        // Find matching Aya in target by SuraId and AyaId
-                        var targetAya = targetDb.Table<Data.Aya>()
-                            .FirstOrDefault(a => a.SuraId == sourceAya.SuraId && a.AyaId == sourceAya.AyaId);
-
-                        if (targetAya != null)
-                        {
-                            // Update only translation fields (NOT Arabic - it doesn't change)
-                            // Preserve user data (IsFavorite, HasNote, Id) and Arabic text
-                            targetAya.Text = sourceAya.Text;
-                            targetAya.Comment = sourceAya.Comment;
-                            targetAya.DetailComment = sourceAya.DetailComment;
-
-                            targetDb.Update(targetAya);
-                            updatedCount++;
-                        }
-                        else
-                        {
-                            Debug.WriteLine($"Warning: Aya not found in target: Sura {sourceAya.SuraId}, Aya {sourceAya.AyaId}");
-                        }
-                    }
-
-                    targetDb.Commit();
-                    Debug.WriteLine($"Successfully updated {updatedCount} Ayas");
-                }
-                catch (Exception ex)
-                {
-                    targetDb.Rollback();
-                    throw new Exception($"Transaction failed: {ex.Message}", ex);
-                }
-
-                return (true, "", updatedCount);
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine($"Error merging translations: {ex.Message}");
-                return (false, ex.Message, 0);
+                Debug.WriteLine($"Error installing update: {ex}");
+                return (false, "Янгиланишни ўрнатиб бўлмади. Интернет алоқасини текшириб, қайта уриниб кўринг.");
             }
             finally
             {
-                sourceDb?.Close();
-                targetDb?.Close();
-            }
-        }
-
-        /// <summary>
-        /// Get current installed database version
-        /// </summary>
-        public string GetCurrentDatabaseVersion()
-        {
-            return Preferences.Get(PreferenceKeys.DatabaseVersion, "2.1");
-        }
-
-        /// <summary>
-        /// Get last update check date
-        /// </summary>
-        public DateTime? GetLastUpdateCheck()
-        {
-            var lastCheck = Preferences.Get(PreferenceKeys.LastUpdateCheck, "");
-            if (DateTime.TryParse(lastCheck, out var date))
-            {
-                return date;
-            }
-            return null;
-        }
-
-        /// <summary>
-        /// Record that we checked for updates
-        /// </summary>
-        public void RecordUpdateCheck()
-        {
-            Preferences.Set(PreferenceKeys.LastUpdateCheck, DateTime.Now.ToString("o"));
-        }
-
-        /// <summary>
-        /// Compare version strings (semantic versioning: YYYY.MM.DD)
-        /// </summary>
-        private int CompareVersions(string version1, string version2)
-        {
-            var v1Parts = version1.Split('.').Select(int.Parse).ToArray();
-            var v2Parts = version2.Split('.').Select(int.Parse).ToArray();
-
-            for (int i = 0; i < Math.Min(v1Parts.Length, v2Parts.Length); i++)
-            {
-                if (v1Parts[i] != v2Parts[i])
+                try
                 {
-                    return v1Parts[i].CompareTo(v2Parts[i]);
+                    if (File.Exists(tempPath)) File.Delete(tempPath);
+                }
+                catch (IOException ex)
+                {
+                    Debug.WriteLine($"Could not remove temporary update file: {ex}");
+                }
+                catch (UnauthorizedAccessException ex)
+                {
+                    Debug.WriteLine($"Could not remove temporary update file: {ex}");
                 }
             }
-
-            return v1Parts.Length.CompareTo(v2Parts.Length);
         }
 
-        private string CalculateSHA256(string filePath)
+        public string GetCurrentDatabaseVersion() => Preferences.Get(PreferenceKeys.DatabaseVersion, "2.1");
+
+        public DateTime? GetLastUpdateCheck()
         {
-            using var sha256 = System.Security.Cryptography.SHA256.Create();
-            using var stream = File.OpenRead(filePath);
-            var hash = sha256.ComputeHash(stream);
-            return BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant();
+            return DateTime.TryParse(Preferences.Get(PreferenceKeys.LastUpdateCheck, ""), out var date) ? date : null;
         }
 
-        private string FormatBytes(long bytes)
-        {
-            string[] sizes = { "B", "KB", "MB", "GB" };
-            double len = bytes;
-            int order = 0;
-            while (len >= 1024 && order < sizes.Length - 1)
-            {
-                order++;
-                len = len / 1024;
-            }
-            return $"{len:0.##} {sizes[order]}";
-        }
+        public void RecordUpdateCheck() => Preferences.Set(PreferenceKeys.LastUpdateCheck, DateTime.Now.ToString("o"));
     }
 }
