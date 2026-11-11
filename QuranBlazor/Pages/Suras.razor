@@ -133,7 +133,7 @@
 
 <div class="text-white mb-3">
     <div class="position-relative">
-        <input class="form-control me-2 rounded-pill primary-color p-3 pe-5" id="floatingSearch" type="search" placeholder="@TransliterationService.GetDisplayText("Сура Излаш")" @bind="SuraFilter" @bind:event="oninput" @bind:after="FilterSura" aria-label="Сура Излаш">
+        <input class="form-control me-2 rounded-pill primary-color p-3 pe-5" id="floatingSearch" name="suraSearch" type="search" autocomplete="off" placeholder="@TransliterationService.GetDisplayText("Сура Излаш")" @bind="SuraFilter" @bind:event="oninput" @bind:after="FilterSura" aria-label="@TransliterationService.GetDisplayText("Сура Излаш")">
         @if (!string.IsNullOrEmpty(SuraFilter))
         {
             <button type="button" class="btn btn-link position-absolute end-0 top-50 translate-middle-y me-2" @onclick="ClearSearch" aria-label="@TransliterationService.GetDisplayText("Тозалаш")">

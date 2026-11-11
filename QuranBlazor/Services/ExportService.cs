@@ -8,39 +8,16 @@ using System.Text.Json;
 namespace QuranBlazor.Services
 {
     /// <summary>
-    /// Service for exporting and backing up user data (notes, favorites)
+    /// Service for exporting and backing up user data.
     /// </summary>
     public class ExportService
     {
+        private const int MaxBackupBytes = 10 * 1024 * 1024;
         private readonly DbContext _dbContext;
 
         public ExportService(DbContext dbContext)
         {
             _dbContext = dbContext;
-        }
-
-        public class ExportData
-        {
-            public List<NoteExport> Notes { get; set; }
-            public List<FavoriteExport> Favorites { get; set; }
-            public string ExportDate { get; set; }
-            public string AppVersion { get; set; }
-        }
-
-        public class NoteExport
-        {
-            public int SuraId { get; set; }
-            public int AyaId { get; set; }
-            public string Title { get; set; }
-            public string Content { get; set; }
-        }
-
-        public class FavoriteExport
-        {
-            public int SuraId { get; set; }
-            public int AyaId { get; set; }
-            public string SuraName { get; set; }
-            public string Text { get; set; }
         }
 
         /// <summary>
@@ -52,23 +29,28 @@ namespace QuranBlazor.Services
             {
                 var notes = await _dbContext.GetNotesAsync();
                 var favorites = await _dbContext.GetFavoritesAsync();
+                var collections = await _dbContext.GetBookmarkCollectionsForBackupAsync();
 
-                var exportData = new ExportData
+                var exportData = new BackupData
                 {
-                    Notes = notes.Select(n => new NoteExport
+                    Notes = notes.Select(n => new NoteBackup
                     {
                         SuraId = n.SuraId,
                         AyaId = n.AyaId,
                         Title = n.Title,
                         Content = n.Content
                     }).ToList(),
-                    Favorites = favorites.Select(f => new FavoriteExport
+                    Favorites = favorites.Select(f => new FavoriteBackup
                     {
                         SuraId = f.SuraId,
                         AyaId = f.AyaId,
                         SuraName = f.SuraName,
                         Text = f.Text
                     }).ToList(),
+                    Collections = collections,
+                    Bookmark = Preferences.ContainsKey(PreferenceKeys.Bookmark)
+                        ? Preferences.Get(PreferenceKeys.Bookmark, string.Empty)
+                        : null,
                     ExportDate = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
                     AppVersion = "2.3"
                 };
@@ -79,7 +61,10 @@ namespace QuranBlazor.Services
                     Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
                 };
 
-                return JsonSerializer.Serialize(exportData, options);
+                var json = JsonSerializer.Serialize(exportData, options);
+                if (Encoding.UTF8.GetByteCount(json) + Encoding.UTF8.GetPreamble().Length > MaxBackupBytes)
+                    throw new InvalidDataException("The backup exceeds the 10 MB import limit.");
+                return json;
             }
             catch (Exception ex)
             {
@@ -137,25 +122,18 @@ namespace QuranBlazor.Services
         /// <summary>
         /// Gets statistics about user data
         /// </summary>
-        public async Task<(int NotesCount, int FavoritesCount)> GetDataStatisticsAsync()
+        public async Task<(int NotesCount, int FavoritesCount, int CollectionsCount, bool HasBookmark)> GetDataStatisticsAsync()
         {
-            try
-            {
-                var notes = await _dbContext.GetNotesAsync();
-                var favorites = await _dbContext.GetFavoritesAsync();
-                return (notes.Count, favorites.Count);
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"Error getting statistics: {ex.Message}");
-                return (0, 0);
-            }
+            var notes = await _dbContext.GetNotesAsync();
+            var favorites = await _dbContext.GetFavoritesAsync();
+            var collections = await _dbContext.GetBookmarkCollectionsAsync();
+            return (notes.Count, favorites.Count, collections.Count, Preferences.ContainsKey(PreferenceKeys.Bookmark));
         }
 
         /// <summary>
         /// Imports user data from JSON string
         /// </summary>
-        public async Task<(int NotesImported, int FavoritesImported, string Error)> ImportFromJsonAsync(string jsonContent)
+        public async Task<(int NotesImported, int FavoritesImported, int CollectionsImported, bool BookmarkImported, string Error)> ImportFromJsonAsync(string jsonContent)
         {
             try
             {
@@ -164,102 +142,58 @@ namespace QuranBlazor.Services
                     PropertyNameCaseInsensitive = true
                 };
 
-                var importData = JsonSerializer.Deserialize<ExportData>(jsonContent, options);
+                var importData = JsonSerializer.Deserialize<BackupData>(jsonContent, options);
                 
                 if (importData == null)
                 {
-                    return (0, 0, "JSON формати нотўғри");
+                    return (0, 0, 0, false, "JSON формати нотўғри");
                 }
 
-                int notesImported = 0;
-                int favoritesImported = 0;
-
-                // Cache sura metadata and aya lists to avoid repetitive database round-trips
-                var suraLookup = (await _dbContext.GetSuraListAsync()).ToDictionary(s => s.Id, s => s.Name);
-                var ayaCache = new Dictionary<int, List<Aya>>();
-
-                async Task<Aya> GetAyaAsync(int suraId, int ayaNumber)
+                if (importData.Notes == null && importData.Favorites == null && importData.Collections == null && importData.Bookmark == null)
                 {
-                    if (!ayaCache.TryGetValue(suraId, out var ayasForSura))
+                    return (0, 0, 0, false, "JSON формати нотўғри");
+                }
+
+                if (importData.Bookmark != null)
+                {
+                    var parts = importData.Bookmark.Split(':');
+                    if (parts.Length != 2 || !int.TryParse(parts[0], out int suraId)
+                        || !int.TryParse(parts[1], out int ayaId)
+                        || await _dbContext.GetAyaAsync(suraId, ayaId) == null)
                     {
-                        ayasForSura = await _dbContext.GetAyaListAsync(suraId);
-                        ayaCache[suraId] = ayasForSura;
+                        return (0, 0, 0, false, "Белгиланган ўқиш жойи нотўғри");
                     }
-
-                    return ayasForSura.FirstOrDefault(a => a.AyaId == ayaNumber);
+                    importData.Bookmark = $"{suraId}:{ayaId}";
                 }
 
-                // Import Notes
-                if (importData.Notes != null)
+                var (notesImported, favoritesImported, collectionsImported) = await _dbContext.RestoreBackupAsync(importData);
+                if (importData.Bookmark != null)
                 {
-                    foreach (var noteData in importData.Notes)
+                    try
                     {
-                        try
-                        {
-                            // Check if note already exists
-                            var existingNote = await _dbContext.GetNoteAsync(noteData.AyaId, noteData.SuraId);
-                            
-                            if (existingNote != null)
-                            {
-                                // Update existing note
-                                existingNote.Title = noteData.Title;
-                                existingNote.Content = noteData.Content;
-                                await _dbContext.UpdateNoteAsync(existingNote);
-                            }
-                            else
-                            {
-                                // Create new note - use cached sura name where possible
-                                suraLookup.TryGetValue(noteData.SuraId, out var suraName);
-                                suraName ??= "Номаълум";
-
-                                await _dbContext.AddNoteAsync(noteData.AyaId, noteData.SuraId, suraName, noteData.Content);
-                            }
-                            notesImported++;
-                        }
-                        catch (Exception ex)
-                        {
-                            System.Diagnostics.Debug.WriteLine($"Error importing note {noteData.SuraId}:{noteData.AyaId}: {ex.Message}");
-                        }
+                        Preferences.Set(PreferenceKeys.Bookmark, importData.Bookmark);
+                    }
+                    catch (Exception ex)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"Backup data restored, but the reading position could not be saved: {ex}");
+                        return (notesImported, favoritesImported, collectionsImported, false,
+                            "Маълумотлар импорт қилинди, лекин ўқиш жойини сақлаб бўлмади");
                     }
                 }
 
-                // Import Favorites
-                if (importData.Favorites != null)
-                {
-                    foreach (var favoriteData in importData.Favorites)
-                    {
-                        try
-                        {
-                            // Get all ayas for the sura and find the specific aya
-                            var aya = await GetAyaAsync(favoriteData.SuraId, favoriteData.AyaId);
-                            
-                            if (aya != null && !aya.IsFavorite)
-                            {
-                                aya.IsFavorite = true;
-                                await _dbContext.UpdateAyaAsync(aya);
-                                favoritesImported++;
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                            System.Diagnostics.Debug.WriteLine($"Error importing favorite {favoriteData.SuraId}:{favoriteData.AyaId}: {ex.Message}");
-                        }
-                    }
-                }
-
-                return (notesImported, favoritesImported, null);
+                return (notesImported, favoritesImported, collectionsImported, importData.Bookmark != null, null);
             }
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"Error importing data: {ex.Message}");
-                return (0, 0, "Маълумотларни импорт қилишда хатолик юз берди");
+                return (0, 0, 0, false, "Маълумотларни импорт қилишда хатолик юз берди");
             }
         }
 
         /// <summary>
         /// Picks a file and imports data from it
         /// </summary>
-        public async Task<(int NotesImported, int FavoritesImported, string Error)> ImportFromFileAsync()
+        public async Task<(int NotesImported, int FavoritesImported, int CollectionsImported, bool BookmarkImported, string Error)> ImportFromFileAsync()
         {
             try
             {
@@ -279,36 +213,29 @@ namespace QuranBlazor.Services
 
                 if (result == null)
                 {
-                    return (0, 0, "No file selected");
+                    return (0, 0, 0, false, "No file selected");
                 }
 
                 using var stream = await result.OpenReadAsync();
-                try
+                using var buffer = new MemoryStream();
+                var chunk = new byte[81920];
+                int bytesRead;
+                while ((bytesRead = await stream.ReadAsync(chunk, 0, chunk.Length)) > 0)
                 {
-                    if (stream.CanSeek && stream.Length > 512_000)
-                    {
-                        return (0, 0, "Танланган файл ҳажми жуда катта");
-                    }
-                }
-                catch (NotSupportedException)
-                {
-                    // Ignore if stream does not support length
+                    if (buffer.Length + bytesRead > MaxBackupBytes)
+                        return (0, 0, 0, false, "Танланган файл ҳажми жуда катта");
+                    buffer.Write(chunk, 0, bytesRead);
                 }
 
-                using var reader = new StreamReader(stream);
+                buffer.Position = 0;
+                using var reader = new StreamReader(buffer);
                 var jsonContent = await reader.ReadToEndAsync();
-
-                if (jsonContent.Length > 512_000)
-                {
-                    return (0, 0, "Танланган файл ҳажми жуда катта");
-                }
-
                 return await ImportFromJsonAsync(jsonContent);
             }
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"Error importing from file: {ex.Message}");
-                return (0, 0, "Маълумотларни импорт қилишда хатолик юз берди");
+                return (0, 0, 0, false, "Маълумотларни импорт қилишда хатолик юз берди");
             }
         }
     }

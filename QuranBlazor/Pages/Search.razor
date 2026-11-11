@@ -11,6 +11,8 @@
 @implements IDisposable
 
 @code {
+    private const int SearchResultsPageSize = 30;
+
     [Parameter]
     [SupplyParameterFromQuery]
     public string KeyWord { get; set; }
@@ -22,7 +24,9 @@
     private bool _isLoading = false;
     private List<string> searchHistory = new();
     private bool showHistory = false;
-    private Regex _highlightRegex;
+    private int _visibleResultCount = SearchResultsPageSize;
+    private int _searchVersion;
+    private string _searchError;
 
     protected override void OnParametersSet()
     {
@@ -49,7 +53,10 @@
         }
         
         _ayaResults = null;
-        _highlightRegex = null;
+        _searchError = null;
+        _searchVersion++;
+        _isLoading = !string.IsNullOrWhiteSpace(_effectiveKeyword);
+        _visibleResultCount = SearchResultsPageSize;
     }
     
     protected override async Task OnInitializedAsync()
@@ -60,33 +67,38 @@
 
     private void HandleScriptChanged()
     {
-        InvokeAsync(StateHasChanged);
+        InvokeAsync(() =>
+        {
+            _displayKeyword = TransliterationService.GetDisplayText(_decodedKeyWordForDisplay);
+            StateHasChanged();
+        });
     }
     
     protected override async Task OnParametersSetAsync()
     {
         await base.OnParametersSetAsync();
-        if (!string.IsNullOrWhiteSpace(KeyWord))
+        var version = _searchVersion;
+        var keyword = _effectiveKeyword;
+        if (!string.IsNullOrWhiteSpace(keyword))
         {
-            _isLoading = true;
-            await GetAyasAsync();
-            _isLoading = false;
+            try
+            {
+                var results = await db.GetSearchResult(keyword);
+                if (version == _searchVersion)
+                    _ayaResults = results.ToList();
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Search failed: {ex}");
+                if (version == _searchVersion)
+                    _searchError = "Излашда хатолик юз берди. Илтимос, қайта уриниб кўринг.";
+            }
+            finally
+            {
+                if (version == _searchVersion)
+                    _isLoading = false;
+            }
         }
-    }
-    
-    private async Task<IReadOnlyList<Aya>> GetAyasAsync()
-    {
-        if (_ayaResults == null && !string.IsNullOrWhiteSpace(_effectiveKeyword))
-        {
-            var results = await db.GetSearchResult(_effectiveKeyword);
-            _ayaResults = results?.ToList() ?? new List<Aya>();
-        }
-        if (_ayaResults == null)
-        {
-            return Array.Empty<Aya>();
-        }
-
-        return _ayaResults;
     }
     
     private string arabicStyle => $"font-size:{Preferences.Get("ArabicFontSize", 16)}px";
@@ -103,32 +115,48 @@
     
     private static readonly Regex CommentRegex = new(@"\(([^)]+)\)", RegexOptions.Compiled);
 
-    private string HighlightKeyword(string input, bool isHtml = false)
+    private string HighlightKeyword(string input)
     {
-        if (string.IsNullOrEmpty(input) || string.IsNullOrEmpty(_displayKeyword)) 
-            return isHtml ? input : TransliterationService.GetDisplayText(input);
+        if (string.IsNullOrEmpty(input))
+            return string.Empty;
 
-        string textToHighlight = isHtml ? input : TransliterationService.GetDisplayText(input);
+        return EncodeAndHighlight(TransliterationService.GetDisplayText(input));
+    }
 
-        if (_highlightRegex == null)
+    private string EncodeAndHighlight(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+            return string.Empty;
+
+        if (string.IsNullOrEmpty(_displayKeyword))
+            return System.Net.WebUtility.HtmlEncode(text);
+
+        var result = new System.Text.StringBuilder(text.Length);
+        var lastIndex = 0;
+        int matchIndex;
+        while ((matchIndex = text.IndexOf(_displayKeyword, lastIndex, StringComparison.OrdinalIgnoreCase)) >= 0)
         {
-            var escapedKeyword = Regex.Escape(_displayKeyword);
-            _highlightRegex = new Regex(escapedKeyword, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+            result.Append(System.Net.WebUtility.HtmlEncode(text.Substring(lastIndex, matchIndex - lastIndex)));
+            result.Append("<span class='search-term'>")
+                .Append(System.Net.WebUtility.HtmlEncode(text.Substring(matchIndex, _displayKeyword.Length)))
+                .Append("</span>");
+            lastIndex = matchIndex + _displayKeyword.Length;
         }
-        
-        // SECURITY: HTML-encode matched text to prevent XSS
-        return _highlightRegex.Replace(textToHighlight, m => $"<span class='search-term'>{System.Net.WebUtility.HtmlEncode(m.Value)}</span>");
+
+        result.Append(System.Net.WebUtility.HtmlEncode(text.Substring(lastIndex)));
+        return result.ToString();
     }
     private string ProcessComment(string comment)
     {
         if (string.IsNullOrEmpty(comment)) return string.Empty;
+        comment = CommentTextService.ToPlainText(comment);
         
         bool toLatin = Preferences.Get("UzbekScript", "Cyrillic") == "Latin";
         var matches = CommentRegex.Matches(comment);
         
         if (matches.Count == 0)
         {
-            return toLatin ? TransliterationService.ToLatin(comment) : comment;
+            return EncodeAndHighlight(toLatin ? TransliterationService.ToLatin(comment) : comment);
         }
         
         var resultHtml = new System.Text.StringBuilder(comment.Length + (matches.Count * 50));
@@ -140,7 +168,7 @@
             {
                 // Append the text segment before this match, transliterated
                 string textBeforeMatch = comment.Substring(lastIndex, match.Index - lastIndex);
-                resultHtml.Append(toLatin ? TransliterationService.ToLatin(textBeforeMatch) : textBeforeMatch);
+                resultHtml.Append(EncodeAndHighlight(toLatin ? TransliterationService.ToLatin(textBeforeMatch) : textBeforeMatch));
 
                 // Process the matched part (the link pattern)
                 var commentPartsInParentheses = match.Groups[1].Value.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries);
@@ -150,6 +178,7 @@
                 {
                     var trimmedCyrillicPart = partContentCyrillic.Trim();
                     string linkDisplayTextInTargetScript = toLatin ? TransliterationService.ToLatin(trimmedCyrillicPart) : trimmedCyrillicPart;
+                    string safeLinkDisplayText = EncodeAndHighlight(linkDisplayTextInTargetScript);
 
                     var subParts = trimmedCyrillicPart.Split(new[] { ':' }, StringSplitOptions.RemoveEmptyEntries);
                     if (subParts.Length == 2 && subParts[0].Trim().Contains(' '))
@@ -160,16 +189,16 @@
 
                         if (int.TryParse(suraIdStr, out int parsedSuraId) && int.TryParse(ayaNumStr, out int parsedAyaId))
                         {
-                            processedLinkParts.Add($"<a href=\"/AyaList?SuraId={parsedSuraId}#{parsedAyaId}\">{linkDisplayTextInTargetScript}</a>");
+                            processedLinkParts.Add($"<a href=\"/AyaList?SuraId={parsedSuraId}#{parsedAyaId}\">{safeLinkDisplayText}</a>");
                         }
                         else
                         {
-                            processedLinkParts.Add(linkDisplayTextInTargetScript);
+                            processedLinkParts.Add(safeLinkDisplayText);
                         }
                     }
                     else
                     {
-                        processedLinkParts.Add(linkDisplayTextInTargetScript);
+                        processedLinkParts.Add(safeLinkDisplayText);
                     }
                 }
                 resultHtml.Append($"({string.Join(", ", processedLinkParts)})");
@@ -179,14 +208,14 @@
 
             // Append the rest of the string (if any) after the last match, transliterated
             string remainingText = comment.Substring(lastIndex);
-            resultHtml.Append(toLatin ? TransliterationService.ToLatin(remainingText) : remainingText);
+            resultHtml.Append(EncodeAndHighlight(toLatin ? TransliterationService.ToLatin(remainingText) : remainingText));
 
             return resultHtml.ToString();
         }
         catch (Exception exception)
         {
             Console.WriteLine($"Error processing comment in Search: {exception.Message}");
-            return toLatin ? TransliterationService.ToLatin(comment) : comment;
+            return EncodeAndHighlight(toLatin ? TransliterationService.ToLatin(comment) : comment);
         }
     }
 
@@ -408,6 +437,11 @@
         await JsRuntime.InvokeVoidAsync("BlazorScrollToTop");
     }
 
+    private void LoadMoreResults()
+    {
+        _visibleResultCount = Math.Min(_visibleResultCount + SearchResultsPageSize, _ayaResults?.Count ?? 0);
+    }
+
     private void NavigateToAya(Aya aya)
     {
         if (aya == null) return;
@@ -432,6 +466,7 @@
 
     public void Dispose()
     {
+        _searchVersion++;
         TransliterationService.OnScriptChanged -= HandleScriptChanged;
     }
 }
@@ -444,8 +479,10 @@
             <form class="d-flex" action="/Search" method="get">
                 <input class="form-control rounded-pill primary-color p-3" 
                        id="floatingSearch" 
+                       type="search"
+                       autocomplete="off"
                        placeholder="@TransliterationService.GetDisplayText("Излаш")" 
-                       aria-label="Излаш" 
+                       aria-label="@TransliterationService.GetDisplayText("Излаш")"
                        name="KeyWord"
                        @onfocus="() => showHistory = true"
                        @onblur="HideHistoryWithDelay">
@@ -479,6 +516,10 @@
             }
         </div>
     }
+    else if (!string.IsNullOrEmpty(_searchError))
+    {
+        <div class="alert alert-danger" role="alert">@TransliterationService.GetDisplayText(_searchError)</div>
+    }
     else
     {
         @if (_isLoading)
@@ -491,12 +532,12 @@
         }
         else
         {
-            <div class="mx-1"><h3 class="p-3 shadow-lg w-100 bg-light bg-gradient rounded-pill text-center">@TransliterationService.GetDisplayText("Излаш натижалари:") "@_displayKeyword" - @(_ayaResults?.Count ?? 0) @TransliterationService.GetDisplayText("та жойда топилди.")</h3></div>
+            <div class="mx-1" aria-live="polite"><h3 class="p-3 shadow-lg w-100 bg-light bg-gradient rounded-pill text-center">@TransliterationService.GetDisplayText("Излаш натижалари:") "@_displayKeyword" - @(_ayaResults?.Count ?? 0) @TransliterationService.GetDisplayText("та жойда топилди.")</h3></div>
         }
     }
     @if (_ayaResults != null && _ayaResults.Any())
     {
-        @foreach (var aya in _ayaResults)
+        @foreach (var aya in _ayaResults.Take(_visibleResultCount))
         {
             <div class="row my-3" id="@aya.AyaId">
                 <div class="col">
@@ -524,11 +565,11 @@
                                     </div>
                                 </h5>
                                 <p class="arabic fs-3 fw-bold mb-0 me-2" style=@arabicStyle>@aya.Arabic</p>
-                                <p class="my-2" style=@textStyle>@((MarkupString)HighlightKeyword(aya.Text,false))</p>
+                                <p class="my-2" style=@textStyle>@((MarkupString)HighlightKeyword(aya.Text))</p>
                                 @if (aya.Comment != null)
                                 {
                                     <hr class="my-2" />
-                                    <p style=@commentStyle>@((MarkupString)HighlightKeyword(ProcessComment(aya.Comment),true))</p>
+                                    <p style=@commentStyle>@((MarkupString)ProcessComment(aya.Comment))</p>
                                 }
                             </div>
                         </div>
@@ -536,9 +577,20 @@
                 </div>
             </div>
         }
-        <div id="BackToTop" class="Shown" @onclick="BackToTop"></div>
+        @if (_ayaResults.Count > _visibleResultCount)
+        {
+            <div class="text-center my-3">
+                <button type="button" class="btn btn-outline-primary rounded-pill"
+                        @onclick="LoadMoreResults"
+                        aria-label="@TransliterationService.GetDisplayText("Кейинги натижаларни юклаш")">
+                    @TransliterationService.GetDisplayText("Кейинги натижалар") (@_visibleResultCount / @_ayaResults.Count)
+                </button>
+            </div>
+        }
+        <button id="BackToTop" type="button" class="Shown" @onclick="BackToTop"
+                aria-label="@TransliterationService.GetDisplayText("Юқорига қайтиш")"></button>
     }
-    else if (!string.IsNullOrEmpty(KeyWord) && !_isLoading)
+    else if (!string.IsNullOrEmpty(KeyWord) && !_isLoading && string.IsNullOrEmpty(_searchError))
     {
         <div class="text-center my-5 px-3">
             <img src="search.svg" class="svg-icon svg-icon-xxl mb-3 opacity-50 svg-icon-light" alt="" />

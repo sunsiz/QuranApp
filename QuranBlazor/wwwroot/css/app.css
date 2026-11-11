@@ -47,11 +47,6 @@
     }
 }
 
-/* Apply fade-in to page content */
-.container-fluid {
-    animation: fadeIn 0.4s ease-out;
-}
-
 /* Modal animations */
 .modal-fade-in {
     animation: fadeInBackdrop 0.3s ease-out;
@@ -63,7 +58,6 @@
 
 /* Card entrance animations */
 .card {
-    animation: fadeIn 0.5s ease-out;
     transition: transform 0.2s ease, box-shadow 0.2s ease;
 }
 
@@ -74,19 +68,12 @@
 
 /* Button press animation */
 .btn {
-    transition: all 0.2s ease;
+    transition: transform 0.2s ease, background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .btn:active {
     transform: scale(0.96);
 }
-
-/* List item stagger animation - SIMPLIFIED */
-.row.my-3 {
-    animation: fadeIn 0.5s ease-out;
-}
-
-/* Removed stagger delays - prevents jank on low-end devices */
 
 /* Smooth scroll behavior */
 html {
@@ -164,8 +151,9 @@ select {
     transition: background-color 0.3s ease, color 0.3s ease, border-color 0.3s ease;
 }
 
-h1:focus {
-    outline: none;
+h1:focus-visible {
+    outline: 2px solid var(--link-color);
+    outline-offset: 3px;
 }
 
 a, .btn-link {
@@ -178,7 +166,7 @@ a, .btn-link {
     background: linear-gradient(135deg, #6200EE 0%, #7B1FA2 100%);
     border: none;
     border-color: #6200EE;
-    transition: all 0.3s ease;
+    transition: transform 0.2s ease, background-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
     min-height: 44px;
     font-weight: 600;
 }
@@ -383,6 +371,8 @@ h6 {
     -webkit-background-size: 30px 30px;
     background-size: 30px;
     background-color: rgba(0,0,0,.5);
+    border: 0;
+    padding: 0;
     -webkit-border-radius: 3px;
     border-radius: 3px;
     cursor: pointer;
@@ -423,7 +413,7 @@ h6 {
     --border-color: #e9ecef;
     --muted-text-color: #6c757d;
     --link-color: #0066cc;
-    --search-highlight-bg: #28a745;
+    --search-highlight-bg: #1f6b36;
     --search-highlight-text: #ffffff;
     --sidebar-bg: #E8D5C4;
     --sidebar-bg-gradient: linear-gradient(180deg, #f8f5f2 0%, #f5efe9 50%, #f5eee6 100%);
@@ -435,7 +425,7 @@ h6 {
     --shadow-lg: 0 8px 32px rgba(0,0,0,0.12);
     --input-bg: #ffffff;
     --input-border: #dee2e6;
-    --input-placeholder: #6c757d;
+    --input-placeholder: #626a71;
     --aya-number-bg: #8B5A3C;
     --aya-number-text: #ffffff;
     --accent-gold: #C9A868;
@@ -510,7 +500,7 @@ html, body {
 .card {
     background-color: var(--card-bg-color);
     border-color: var(--border-color);
-    transition: all 0.3s ease;
+    transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
 }
 
 /* Card hover effects for interactive cards */
@@ -787,7 +777,7 @@ a {
 
 /* Button theming */
 .btn {
-    transition: all 0.3s ease;
+    transition: transform 0.2s ease, background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .btn-link {
@@ -851,7 +841,7 @@ a {
 .dark-theme .btn-outline-primary:hover,
 .dark-theme .btn-outline-primary.active {
     background-color: var(--primary-color);
-    color: #ffffff;
+    color: #1a1a1a;
 }
 
 /* Selected/toggle button styling for radio groups and button groups
@@ -876,6 +866,14 @@ a {
     border-color: var(--primary-color) !important;
     box-shadow: 0 0 0 1px rgba(139,90,60,0.45), 0 2px 8px rgba(139,90,60,0.2); /* elevation on all sides */
     transition: box-shadow 180ms ease, background-color 180ms ease;
+}
+
+.dark-theme .btn-check:checked + .btn,
+.dark-theme .btn-group .btn.active,
+.dark-theme .btn-group .btn:active,
+.dark-theme .btn-check:checked + .btn-outline-secondary,
+.dark-theme .btn-outline-secondary.active {
+    color: #1a1a1a !important;
 }
 
 
@@ -947,7 +945,7 @@ button:disabled, [role="button"][aria-disabled="true"] {
     border-radius: 18px;
     font-size: 14px;
     letter-spacing: 0.5px;
-    transition: all 0.3s ease;
+    transition: transform 0.2s ease, background-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
 }
 
@@ -1078,7 +1076,7 @@ button:disabled, [role="button"][aria-disabled="true"] {
 .card-title.header-bg-color .btn-link:hover img {
     opacity: 1;
     transform: scale(1.1);
-    transition: all 0.2s ease;
+    transition: transform 0.2s ease, opacity 0.2s ease;
 }
 
 /* ============================================
@@ -1296,6 +1294,17 @@ button:disabled, [role="button"][aria-disabled="true"] {
 
 .dark-theme .text-danger .icon-mask {
     background-color: #ff6b6b !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        scroll-behavior: auto !important;
+        transition-duration: 0.01ms !important;
+    }
 }
 /* Per-icon mask classes - just define the SVG path */
 .icon-arrow-upward { -webkit-mask-image: url('/arrow_upward.svg'); mask-image: url('/arrow_upward.svg'); }

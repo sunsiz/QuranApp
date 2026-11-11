@@ -134,14 +134,14 @@
         {
             var confirmed = await Dialog.DisplayConfirm(
                 TransliterationService.GetDisplayText("Маълумотларни тиклаш"),
-                TransliterationService.GetDisplayText("Мавжуд қайдлар ўрнига янгилари қўйилади. Давом эттирасизми?"),
+                TransliterationService.GetDisplayText("Қайдлар ва тўпламлар бирлаштирилади. Файлдаги сўнгги ўқилган оят мавжуд белгини алмаштиради. Давом эттирасизми?"),
                 TransliterationService.GetDisplayText("Ҳа"),
                 TransliterationService.GetDisplayText("Йўқ")
             );
 
             if (!confirmed) return;
 
-            var (notesImported, favoritesImported, error) = await ExportService.ImportFromFileAsync();
+            var (notesImported, favoritesImported, collectionsImported, bookmarkImported, error) = await ExportService.ImportFromFileAsync();
 
             if (!string.IsNullOrEmpty(error))
             {
@@ -156,8 +156,10 @@
             }
             else
             {
-                var message = $"{notesImported} {TransliterationService.GetDisplayText("та қайд")} ва {favoritesImported} {TransliterationService.GetDisplayText("та белгиланган оят тикланди")}";
-                    await Dialog.DisplayToast(TransliterationService.GetDisplayText(message));
+                var message = $"{notesImported} {TransliterationService.GetDisplayText("та қайд")}, {favoritesImported} {TransliterationService.GetDisplayText("та белгиланган оят")}, {collectionsImported} {TransliterationService.GetDisplayText("та тўплам тикланди")}";
+                if (bookmarkImported)
+                    message += ". " + TransliterationService.GetDisplayText("Сўнгги ўқилган оят тикланди");
+                await Dialog.DisplayToast(message);
             }
         }
         catch (Exception ex)
@@ -181,19 +183,22 @@
         isExporting = true;
         try
         {
-            var (notesCount, favoritesCount) = await ExportService.GetDataStatisticsAsync();
+            var (notesCount, favoritesCount, collectionsCount, hasBookmark) = await ExportService.GetDataStatisticsAsync();
 
-            if (notesCount == 0 && favoritesCount == 0)
+            if (notesCount == 0 && favoritesCount == 0 && collectionsCount == 0 && !hasBookmark)
             {
                 await Dialog.DisplayAlert(
                     TransliterationService.GetDisplayText("Маълумот йўқ"),
-                    TransliterationService.GetDisplayText("Сизда заҳиралаш учун ҳеч қандай қайд ёки белгиланган оят йўқ."),
+                    TransliterationService.GetDisplayText("Сизда заҳиралаш учун ҳеч қандай маълумот йўқ."),
                     TransliterationService.GetDisplayText("Яхши")
                 );
                 return;
             }
 
-            var message = $"{notesCount} {TransliterationService.GetDisplayText("та қайд")} ва {favoritesCount} {TransliterationService.GetDisplayText("та белгиланган оятни заҳиралашни истайсизми?")}";
+            var message = $"{notesCount} {TransliterationService.GetDisplayText("та қайд")}, {favoritesCount} {TransliterationService.GetDisplayText("та белгиланган оят")}, {collectionsCount} {TransliterationService.GetDisplayText("та тўплам")}";
+            if (hasBookmark)
+                message += ", " + TransliterationService.GetDisplayText("сўнгги ўқилган оят");
+            message += ". " + TransliterationService.GetDisplayText("Заҳиралашни истайсизми?");
 
             var confirmed = await Dialog.DisplayConfirm(
                 TransliterationService.GetDisplayText("Маълумотларни заҳиралаш"),

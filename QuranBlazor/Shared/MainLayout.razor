@@ -21,12 +21,13 @@
 }
 
 <div class="page @(ThemeService.IsDarkMode ? "dark-theme" : "light-theme")">
+    <a class="skip-link" href="#maincontent">@TransliterationService.GetDisplayText("Асосий мазмунга ўтиш")</a>
     <div class="sidebar">
         <NavMenu />
     </div>
 
     <main>
-        <article class="content px-2" id="maincontent" role="main">
+        <article class="content px-2" id="maincontent" tabindex="-1">
             @Body
         </article>
     </main>

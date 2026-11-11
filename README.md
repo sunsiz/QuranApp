@@ -27,6 +27,8 @@ A comprehensive Quran study tool, designed for the Uzbek language, leveraging th
 
 - **Resume Reading**: Marks the last reading position, enabling users to resume from where they left off.
 
+- **Backup and restore**: Exports notes, favorites, collections (including their verses and metadata), and the explicitly saved reading position. Restore merges collections by name, keeps existing collection and membership metadata, updates matching notes, and replaces the reading position only when present in the backup. Older notes/favorites backups remain supported. Backup files are limited to 10 MB.
+
 - **Sharing**: Facilitates sharing Ayas and notes with others.
 
 - **Database Integration**: Integrates with an existing database for a rich, detailed, and accurate source of Quranic text, translations, and comments.

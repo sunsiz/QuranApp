@@ -14,6 +14,7 @@ namespace QuranBlazor.Services
         // Memory impact: ~200KB per cache (acceptable for mobile)
         private static readonly TransliterationCache _toLatinCache = new(1000);
         private static readonly TransliterationCache _toCyrillicCache = new(1000);
+        private static int _scriptPreference = -1;
         
         public static event Action OnScriptChanged;
 
@@ -21,6 +22,8 @@ namespace QuranBlazor.Services
         {
             lock (_lock)
             {
+                Volatile.Write(ref _scriptPreference,
+                    Preferences.Get(PreferenceKeys.UzbekScript, PreferenceKeys.DefaultScript) == "Latin" ? 1 : 0);
                 // Clear caches when script changes to ensure consistency
                 _toLatinCache.Clear();
                 _toCyrillicCache.Clear();
@@ -32,13 +35,11 @@ namespace QuranBlazor.Services
         {
             if (string.IsNullOrEmpty(originalText)) return originalText ?? string.Empty;
 
-            string targetScript = Preferences.Get(PreferenceKeys.UzbekScript, PreferenceKeys.DefaultScript);
-
             // Basic heuristic: if it contains mostly Latin chars, assume it's Latin. Otherwise, assume Cyrillic.
             // This is imperfect. A more robust solution might involve more complex detection or context.
             bool isInputLikelyLatin = IsPotentiallyLatin(originalText);
 
-            if (targetScript == "Latin")
+            if (IsLatinScriptSelected)
             {
                 return isInputLikelyLatin ? originalText : ToLatin(originalText);
             }
@@ -49,7 +50,21 @@ namespace QuranBlazor.Services
         }
 
         // To be used by components to know if they need to use ToCyrillic for search terms, for example
-        public static bool IsLatinScriptSelected => Preferences.Get(PreferenceKeys.UzbekScript, PreferenceKeys.DefaultScript) == "Latin";
+        public static bool IsLatinScriptSelected
+        {
+            get
+            {
+                int selected = Volatile.Read(ref _scriptPreference);
+                if (selected < 0)
+                {
+                    selected = Preferences.Get(PreferenceKeys.UzbekScript, PreferenceKeys.DefaultScript) == "Latin" ? 1 : 0;
+                    var previous = Interlocked.CompareExchange(ref _scriptPreference, selected, -1);
+                    if (previous >= 0)
+                        selected = previous;
+                }
+                return selected == 1;
+            }
+        }
 
         public static bool IsPotentiallyLatin(string text)
         {

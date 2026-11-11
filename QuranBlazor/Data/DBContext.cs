@@ -264,6 +264,163 @@ namespace QuranBlazor.Data
             return await _conn.Table<Note>().ToListAsync().ConfigureAwait(false);
         }
 
+        public async Task<List<BookmarkCollectionBackup>> GetBookmarkCollectionsForBackupAsync()
+        {
+            await EnsureInitializedAsync().ConfigureAwait(false);
+            var collections = await _conn.Table<BookmarkCollection>().OrderBy(c => c.DisplayOrder).ToListAsync().ConfigureAwait(false);
+            var associations = await _conn.QueryAsync<CollectionBackupRow>(
+                @"SELECT abc.CollectionId, a.SuraId, a.AyaId, abc.AddedDate, abc.Notes
+                  FROM AyaBookmarkCollection abc JOIN Aya a ON a.Id = abc.AyaId").ConfigureAwait(false);
+            var byCollection = associations.ToLookup(a => a.CollectionId);
+            return collections.Select(c => new BookmarkCollectionBackup
+            {
+                Name = c.Name,
+                Description = c.Description,
+                CreatedDate = c.CreatedDate,
+                DisplayOrder = c.DisplayOrder,
+                ColorCode = c.ColorCode,
+                Ayas = byCollection[c.Id].Select(a => new CollectionAyaBackup
+                {
+                    SuraId = a.SuraId,
+                    AyaId = a.AyaId,
+                    AddedDate = a.AddedDate,
+                    Notes = a.Notes
+                }).ToList()
+            }).ToList();
+        }
+
+        private class CollectionBackupRow
+        {
+            public int CollectionId { get; set; }
+            public int SuraId { get; set; }
+            public int AyaId { get; set; }
+            public DateTime AddedDate { get; set; }
+            public string Notes { get; set; }
+        }
+
+        public async Task<(int Notes, int Favorites, int Collections)> RestoreBackupAsync(BackupData backup)
+        {
+            await EnsureInitializedAsync().ConfigureAwait(false);
+            int notesRestored = 0;
+            int favoritesRestored = 0;
+            int collectionsRestored = 0;
+
+            await _conn.RunInTransactionAsync(connection =>
+            {
+                var ayas = connection.Table<Aya>().ToDictionary(a => (a.SuraId, a.AyaId));
+                var collections = connection.Table<BookmarkCollection>().ToList();
+
+                Aya FindAya(int suraId, int ayaId)
+                {
+                    if (!ayas.TryGetValue((suraId, ayaId), out var aya))
+                        throw new InvalidDataException($"Invalid verse reference: {suraId}:{ayaId}");
+                    return aya;
+                }
+
+                foreach (var item in backup.Notes ?? Enumerable.Empty<NoteBackup>())
+                {
+                    if (item == null || string.IsNullOrWhiteSpace(item.Content))
+                        throw new InvalidDataException("Invalid note in backup.");
+                    var aya = FindAya(item.SuraId, item.AyaId);
+                    var note = connection.Table<Note>().FirstOrDefault(n => n.SuraId == item.SuraId && n.AyaId == item.AyaId);
+                    if (note == null)
+                    {
+                        note = new Note { SuraId = item.SuraId, AyaId = item.AyaId, Title = item.Title, Content = item.Content };
+                        connection.Insert(note);
+                    }
+                    else
+                    {
+                        note.Title = item.Title;
+                        note.Content = item.Content;
+                        connection.Update(note);
+                    }
+                    aya.HasNote = true;
+                    connection.Update(aya);
+                    notesRestored++;
+                }
+
+                foreach (var item in backup.Collections ?? Enumerable.Empty<BookmarkCollectionBackup>())
+                {
+                    if (item == null || string.IsNullOrWhiteSpace(item.Name) || item.Ayas == null)
+                        throw new InvalidDataException("Invalid collection in backup.");
+                    var name = item.Name.Trim();
+                    var collection = collections.FirstOrDefault(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase));
+                    if (collection == null)
+                    {
+                        collection = new BookmarkCollection
+                        {
+                            Name = name,
+                            Description = item.Description,
+                            CreatedDate = item.CreatedDate,
+                            DisplayOrder = item.DisplayOrder,
+                            ColorCode = item.ColorCode
+                        };
+                        connection.Insert(collection);
+                        collections.Add(collection);
+                    }
+
+                    foreach (var entry in item.Ayas)
+                    {
+                        if (entry == null)
+                            throw new InvalidDataException("Invalid collection verse in backup.");
+                        var aya = FindAya(entry.SuraId, entry.AyaId);
+                        var association = connection.Table<AyaBookmarkCollection>()
+                            .FirstOrDefault(a => a.CollectionId == collection.Id && a.AyaId == aya.Id);
+                        if (association == null)
+                        {
+                            connection.Insert(new AyaBookmarkCollection
+                            {
+                                AyaId = aya.Id,
+                                CollectionId = collection.Id,
+                                AddedDate = entry.AddedDate,
+                                Notes = entry.Notes
+                            });
+                        }
+                        aya.IsFavorite = true;
+                        connection.Update(aya);
+                    }
+                    collectionsRestored++;
+                }
+
+                BookmarkCollection defaultCollection = null;
+                foreach (var item in backup.Favorites ?? Enumerable.Empty<FavoriteBackup>())
+                {
+                    if (item == null)
+                        throw new InvalidDataException("Invalid favorite in backup.");
+                    var aya = FindAya(item.SuraId, item.AyaId);
+                    if (!connection.Table<AyaBookmarkCollection>().Any(a => a.AyaId == aya.Id))
+                    {
+                        defaultCollection ??= collections.FirstOrDefault(c =>
+                            c.Name == "❤️ Белгиланган оятлар" || c.Name == "❤️ Belgilangan oyatlar");
+                        if (defaultCollection == null)
+                        {
+                            defaultCollection = new BookmarkCollection
+                            {
+                                Name = "❤️ Белгиланган оятлар",
+                                Description = "Севимли оятларингиз",
+                                CreatedDate = DateTime.Now,
+                                ColorCode = "#DC143C"
+                            };
+                            connection.Insert(defaultCollection);
+                            collections.Add(defaultCollection);
+                        }
+                        connection.Insert(new AyaBookmarkCollection
+                        {
+                            AyaId = aya.Id,
+                            CollectionId = defaultCollection.Id,
+                            AddedDate = DateTime.Now
+                        });
+                    }
+                    aya.IsFavorite = true;
+                    connection.Update(aya);
+                    favoritesRestored++;
+                }
+            }).ConfigureAwait(false);
+
+            InvalidateBookmarkCollectionsCache();
+            return (notesRestored, favoritesRestored, collectionsRestored);
+        }
+
         /// <summary>
         /// This method is used to search for Ayas (verses of the Quran) that contain a specific keyword in their text or comment.
         /// Because SQLite does not support the Unicode character comparison well (can't perform case insensitive comparison on Cyrillic characters), we have to create a custom function to compare the text and the keyword.
@@ -275,39 +432,38 @@ namespace QuranBlazor.Data
             await EnsureInitializedAsync().ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(keyWord)) return Array.Empty<Aya>();
 
-            var ayas = new List<Aya>();
-            using var connection = new SqliteConnection("Data Source=" + _dbPath);
-
-            connection.CreateFunction(
-                "ContainsKeyword",
-                (string fieldValue, string keyword) => fieldValue != null && keyword != null && fieldValue.Contains(keyword, StringComparison.OrdinalIgnoreCase)
-            );
-
-            await connection.OpenAsync().ConfigureAwait(false);
-
-            using var command = connection.CreateCommand();
-            command.CommandText = @"SELECT * FROM Aya WHERE ContainsKeyword(Text, $kw) or ContainsKeyword(Comment, $kw);";
-            command.Parameters.AddWithValue("$kw", keyWord);
-
-            await using var reader = await command.ExecuteReaderAsync().ConfigureAwait(false);
-            while (await reader.ReadAsync().ConfigureAwait(false))
+            return await Task.Run(() =>
             {
-                var aya = new Aya
-                {
-                    Id = reader.GetInt32(0),
-                    SuraId = reader.GetInt32(1),
-                    AyaId = reader.GetInt32(2),
-                    Text = reader.GetString(3),
-                    Arabic = reader.GetString(4),
-                    Comment = reader.IsDBNull(5) ? null : reader.GetString(5),
-                    DetailComment = reader.IsDBNull(6) ? null : reader.GetString(6),
-                    IsFavorite = !reader.IsDBNull(7) && reader.GetBoolean(7),
-                    HasNote = !reader.IsDBNull(8) && reader.GetBoolean(8)
-                };
-                ayas.Add(aya);
-            }
+                var ayas = new List<Aya>();
+                using var connection = new SqliteConnection("Data Source=" + _dbPath);
+                connection.CreateFunction(
+                    "ContainsKeyword",
+                    (string fieldValue, string keyword) => fieldValue != null && keyword != null && fieldValue.Contains(keyword, StringComparison.OrdinalIgnoreCase)
+                );
+                connection.Open();
 
-            return ayas;
+                using var command = connection.CreateCommand();
+                command.CommandText = @"SELECT * FROM Aya WHERE ContainsKeyword(Text, $kw) or ContainsKeyword(Comment, $kw);";
+                command.Parameters.AddWithValue("$kw", keyWord);
+
+                using var reader = command.ExecuteReader();
+                while (reader.Read())
+                {
+                    ayas.Add(new Aya
+                    {
+                        Id = reader.GetInt32(0),
+                        SuraId = reader.GetInt32(1),
+                        AyaId = reader.GetInt32(2),
+                        Text = reader.GetString(3),
+                        Arabic = reader.GetString(4),
+                        Comment = reader.IsDBNull(5) ? null : reader.GetString(5),
+                        DetailComment = reader.IsDBNull(6) ? null : reader.GetString(6),
+                        IsFavorite = !reader.IsDBNull(7) && reader.GetBoolean(7),
+                        HasNote = !reader.IsDBNull(8) && reader.GetBoolean(8)
+                    });
+                }
+                return ayas;
+            }).ConfigureAwait(false);
         }
 
         private async Task EnsureSuraNameCacheAsync()

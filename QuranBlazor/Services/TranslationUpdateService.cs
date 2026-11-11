@@ -7,15 +7,16 @@ namespace QuranBlazor.Services
     /// </summary>
     public class TranslationUpdateService
     {
-        private readonly HttpClient _httpClient;
+        private static readonly HttpClient _httpClient = new()
+        {
+            Timeout = TimeSpan.FromMinutes(5)
+        };
         private readonly string _updateBaseUrl;
         private const string ManifestFileName = "quran.json";
         private const string DatabaseFileName = "quran.db";
 
         public TranslationUpdateService(string updateBaseUrl)
         {
-            _httpClient = new HttpClient();
-            _httpClient.Timeout = TimeSpan.FromMinutes(5);
             _updateBaseUrl = updateBaseUrl.TrimEnd('/');
         }
 

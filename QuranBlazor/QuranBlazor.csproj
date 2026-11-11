@@ -39,7 +39,6 @@
   <PropertyGroup Condition="'$(Configuration)|$(TargetFramework)|$(Platform)'=='Debug|net10.0-android|AnyCPU'">
     <ApplicationDisplayVersion>2.3</ApplicationDisplayVersion>
     <AndroidKeyStore>False</AndroidKeyStore>
-    <AndroidSigningStorePass>OzbekceCeviri</AndroidSigningStorePass>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(TargetFramework)|$(Platform)'=='Debug|net10.0-ios|AnyCPU'">
     <ApplicationDisplayVersion>2.3</ApplicationDisplayVersion>
@@ -58,12 +57,11 @@
     <!-- Generate native debug symbols -->
     <AndroidCreatePackagePerAbi>False</AndroidCreatePackagePerAbi>
     <AndroidKeyStore>False</AndroidKeyStore>
-    <AndroidSigningStorePass>OzbekceCeviri</AndroidSigningStorePass>
   </PropertyGroup>
 
   <!-- iOS Release Configuration - App Store Distribution -->
-  <PropertyGroup Condition="'$(Configuration)|$(TargetFramework)|$(Platform)'=='Release|net9.0-ios|AnyCPU'">
-    <ApplicationDisplayVersion>2.1</ApplicationDisplayVersion>
+  <PropertyGroup Condition="'$(Configuration)|$(TargetFramework)|$(Platform)'=='Release|net10.0-ios|AnyCPU'">
+    <ApplicationDisplayVersion>2.3</ApplicationDisplayVersion>
     <CodesignKey>Apple Distribution: Suleymaniye Vakfi (7RT7GPLQWB)</CodesignKey>
     <CodesignProvision>97a76ec9-7e52-4ad1-8e25-b431e836d540</CodesignProvision>
     <ArchiveOnBuild>true</ArchiveOnBuild>
@@ -71,8 +69,8 @@
   </PropertyGroup>
 
   <!-- MacCatalyst Release Configuration - App Store Distribution -->
-  <PropertyGroup Condition="'$(Configuration)|$(TargetFramework)|$(Platform)'=='Release|net9.0-maccatalyst|AnyCPU'">
-    <ApplicationDisplayVersion>2.1</ApplicationDisplayVersion>
+  <PropertyGroup Condition="'$(Configuration)|$(TargetFramework)|$(Platform)'=='Release|net10.0-maccatalyst|AnyCPU'">
+    <ApplicationDisplayVersion>2.3</ApplicationDisplayVersion>
     <CodesignKey>Apple Distribution</CodesignKey>
     <CodesignProvision>Automatic:AppStore</CodesignProvision>
     <ArchiveOnBuild>true</ArchiveOnBuild>
@@ -92,16 +90,16 @@
     <MauiAsset Include="Resources\Raw\**" LogicalName="%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="CommunityToolkit.Maui" Version="15.0.1" />
+    <PackageReference Include="CommunityToolkit.Maui" Version="16.0.0" />
     <PackageReference Include="Microsoft.AspNetCore.WebUtilities" Version="10.0.14" />
-    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.14" />
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="11.0.0" />
     <PackageReference Include="sqlite-net-pcl" Version="1.11.285" />
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5" />
     <PackageReference Include="SQLitePCLRaw.provider.dynamic_cdecl" Version="3.0.5" />
-    <PackageReference Include="Microsoft.Maui.Controls" Version="10.0.120" />
-    <PackageReference Include="Microsoft.Maui.Controls.Compatibility" Version="10.0.120" />
-    <PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="10.0.14" />
-    <PackageReference Include="Microsoft.AspNetCore.Components.WebView.Maui" Version="10.0.120" />
+    <PackageReference Include="Microsoft.Maui.Controls" Version="10.0.130" />
+    <PackageReference Include="Microsoft.Maui.Controls.Compatibility" Version="10.0.130" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="11.0.0" />
+    <PackageReference Include="Microsoft.AspNetCore.Components.WebView.Maui" Version="10.0.130" />
   </ItemGroup>
   <ItemGroup>
     <_ContentIncludedByDefault Remove="Pages\Search.razor" />
@@ -111,11 +109,13 @@
     <Folder Include="Resources\Images\" />
   </ItemGroup>
   <!-- MauiDevFlow agent: only when building with -p:MauiDevFlowEnabled=true (never in Release). -->
-  <PropertyGroup Condition="'$(MauiDevFlowEnabled)' == 'true'">
+  <PropertyGroup Condition="'$(MauiDevFlowEnabled)' == 'true' and '$(Configuration)' == 'Debug'">
     <DefineConstants>$(DefineConstants);MAUI_DEVFLOW</DefineConstants>
   </PropertyGroup>
-  <ItemGroup Condition="'$(MauiDevFlowEnabled)' == 'true'">
-    <PackageReference Include="Microsoft.Maui.DevFlow.Agent" />
-    <PackageReference Include="Microsoft.Maui.DevFlow.Blazor" />
+  <ItemGroup Condition="'$(MauiDevFlowEnabled)' == 'true' and '$(Configuration)' == 'Debug' and '$(MauiDevFlowAgentVersion)' != ''">
+    <PackageReference Include="Microsoft.Maui.DevFlow.Blazor" Version="$(MauiDevFlowAgentVersion)" />
   </ItemGroup>
+  <Target Name="ValidateMauiDevFlowVersion" BeforeTargets="PrepareForBuild" Condition="'$(MauiDevFlowEnabled)' == 'true' and '$(Configuration)' == 'Debug' and '$(MauiDevFlowAgentVersion)' == ''">
+    <Error Text="MauiDevFlowAgentVersion must be supplied by the MAUI extension when DevFlow is enabled." />
+  </Target>
 </Project>

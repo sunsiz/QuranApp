@@ -464,6 +464,7 @@
 
         _filterDebounceTimer?.Debounce(async () =>
         {
+            _processedCommentsCache.Clear();
             if (string.IsNullOrWhiteSpace(AyaFilter))
             {
                 Ayas = AllAyas;
@@ -514,6 +515,7 @@
     private async Task ClearAyaSearch()
     {
         AyaFilter = string.Empty;
+        _processedCommentsCache.Clear();
         Ayas = AllAyas;
         await InvokeAsync(StateHasChanged);
     }
@@ -549,6 +551,7 @@
     private string ProcessComment(int ayaId, string cyrillicCommentFromDb)
     {
         if (string.IsNullOrEmpty(cyrillicCommentFromDb)) return string.Empty;
+        cyrillicCommentFromDb = CommentTextService.ToPlainText(cyrillicCommentFromDb);
 
         bool renderLatin = _isLatinScriptPreferred;
         string cacheKey = $"{ayaId}_{renderLatin}";
@@ -565,23 +568,17 @@
         {
             foreach (Match match in CommentLinkRegex.Matches(cyrillicCommentFromDb))
             {
-                // Append the text segment before this match, transliterated
                 string textBeforeMatch = cyrillicCommentFromDb.Substring(lastIndex, match.Index - lastIndex);
-                resultHtml.Append(renderLatin ? TransliterationService.ToLatin(textBeforeMatch) : textBeforeMatch);
+                resultHtml.Append(RenderText(textBeforeMatch));
 
-                // Process the matched part (the link pattern)
-                // match.Groups[1].Value is the Cyrillic text inside parentheses
                 var commentPartsInParentheses = match.Groups[1].Value.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries);
                 var processedLinkParts = new List<string>();
 
-                foreach (var partContentCyrillic in commentPartsInParentheses) // partContent is Cyrillic, e.g., "Мўминун 23:70"
+                foreach (var partContentCyrillic in commentPartsInParentheses)
                 {
-                    var trimmedCyrillicPart = partContentCyrillic.Trim(); // Still Cyrillic
+                    var trimmedCyrillicPart = partContentCyrillic.Trim();
+                    string safeLinkDisplayText = RenderText(trimmedCyrillicPart);
 
-                    // This is the text that will be displayed for the link. Convert it to the target script.
-                    string linkDisplayTextInTargetScript = renderLatin ? TransliterationService.ToLatin(trimmedCyrillicPart) : trimmedCyrillicPart;
-
-                    // Parse SuraId and AyaId from the original Cyrillic trimmedPart
                     var subParts = trimmedCyrillicPart.Split(new[] { ':' }, StringSplitOptions.RemoveEmptyEntries);
                     if (subParts.Length == 2 && subParts[0].Trim().Contains(' '))
                     {
@@ -591,27 +588,21 @@
 
                         if (int.TryParse(suraIdStr, out int parsedSuraId) && int.TryParse(ayaNumStr, out int parsedAyaId))
                         {
-                            // Construct the link with ASCII HTML tags and the already-scripted linkDisplayText
-                            processedLinkParts.Add($"<a href=\"/AyaList?SuraId={parsedSuraId}#{parsedAyaId}\">{linkDisplayTextInTargetScript}</a>");
+                            processedLinkParts.Add($"<a href=\"/AyaList?SuraId={parsedSuraId}#{parsedAyaId}\">{safeLinkDisplayText}</a>");
                         }
                         else
-                        {
-                            processedLinkParts.Add(linkDisplayTextInTargetScript); // Fallback if parsing fails
-                        }
+                            processedLinkParts.Add(safeLinkDisplayText);
                     }
                     else
-                    {
-                        processedLinkParts.Add(linkDisplayTextInTargetScript); // Fallback if not in "SuraName SuraId:AyaId" format
-                    }
+                        processedLinkParts.Add(safeLinkDisplayText);
                 }
                 resultHtml.Append($"({string.Join(", ", processedLinkParts)})");
 
                 lastIndex = match.Index + match.Length;
             }
 
-            // Append the rest of the string (if any) after the last match, transliterated
             string remainingText = cyrillicCommentFromDb.Substring(lastIndex);
-            resultHtml.Append(renderLatin ? TransliterationService.ToLatin(remainingText) : remainingText);
+            resultHtml.Append(RenderText(remainingText));
 
             var result = resultHtml.ToString();
             _processedCommentsCache[cacheKey] = result;
@@ -620,14 +611,42 @@
         catch (Exception exception)
         {
             Console.Error.WriteLine($"Error processing comment in AyaList: {exception.Message}");
-            // Fallback: return original comment, transliterated to the target script if possible (assuming it's plain text)
-            return renderLatin ? TransliterationService.ToLatin(cyrillicCommentFromDb) : cyrillicCommentFromDb;
+            return RenderText(cyrillicCommentFromDb);
         }
+    }
+
+    private string RenderText(string source)
+    {
+        if (string.IsNullOrEmpty(source))
+            return string.Empty;
+
+        var displayText = TransliterationService.GetDisplayText(source);
+        var searchTerm = string.IsNullOrWhiteSpace(AyaFilter)
+            ? string.Empty
+            : TransliterationService.GetDisplayText(AyaFilter.Trim());
+
+        if (string.IsNullOrEmpty(searchTerm))
+            return System.Net.WebUtility.HtmlEncode(displayText);
+
+        var result = new System.Text.StringBuilder(displayText.Length);
+        var currentIndex = 0;
+        int matchIndex;
+        while ((matchIndex = displayText.IndexOf(searchTerm, currentIndex, StringComparison.OrdinalIgnoreCase)) >= 0)
+        {
+            result.Append(System.Net.WebUtility.HtmlEncode(displayText.Substring(currentIndex, matchIndex - currentIndex)));
+            result.Append("<span class='search-term'>")
+                .Append(System.Net.WebUtility.HtmlEncode(displayText.Substring(matchIndex, searchTerm.Length)))
+                .Append("</span>");
+            currentIndex = matchIndex + searchTerm.Length;
+        }
+
+        result.Append(System.Net.WebUtility.HtmlEncode(displayText.Substring(currentIndex)));
+        return result.ToString();
     }
 }
 <div class="text-white mb-3">
     <div class="position-relative">
-        <input class="form-control me-2 rounded-pill primary-color p-3 pe-5" id="floatingSearch" type="search" placeholder="@TransliterationService.GetDisplayText("Оят Излаш")" @bind="AyaFilter" @bind:event="oninput" @bind:after="FilterAya" aria-label="Оят Излаш">
+        <input class="form-control me-2 rounded-pill primary-color p-3 pe-5" id="floatingSearch" name="ayaSearch" type="search" autocomplete="off" placeholder="@TransliterationService.GetDisplayText("Оят Излаш")" @bind="AyaFilter" @bind:event="oninput" @bind:after="FilterAya" aria-label="@TransliterationService.GetDisplayText("Оят Излаш")">
         @if (!string.IsNullOrEmpty(AyaFilter))
         {
             <button type="button" class="btn btn-link position-absolute end-0 top-50 translate-middle-y me-2" @onclick="ClearAyaSearch" aria-label="@TransliterationService.GetDisplayText("Тозалаш")">
@@ -686,33 +705,14 @@ else
                                     {
                                         <p class="arabic mb-0 me-2 " style=@arabicStyle>@aya.Arabic</p>
                                     }
-                                    @if (string.IsNullOrEmpty(AyaFilter))
+                                    @if (showTranslation)
                                     {
-                                        @if (showTranslation)
-                                        {
-                                            <p class="my-2" style=@textStyle>@((MarkupString)TransliterationService.GetDisplayText(aya.Text))</p>
-                                        }
-                                        @if (showFootnotes && aya.Comment != null)
-                                        {
-                                            <hr />
-                                            <p style=@commentStyle>@((MarkupString)ProcessComment(aya.AyaId, aya.Comment))</p>
-                                        }
+                                        <p class="my-2" style=@textStyle>@((MarkupString)RenderText(aya.Text))</p>
                                     }
-                                    else
+                                    @if (showFootnotes && aya.Comment != null)
                                     {
-                                        @if (showTranslation)
-                                        {
-                                            <p class="my-2" style=@textStyle>
-                                                @((MarkupString)TransliterationService.GetDisplayText(aya.Text).Replace(AyaFilter, "<span class='search-term'>" + AyaFilter + "</span>", StringComparison.OrdinalIgnoreCase))
-                                            </p>
-                                        }
-                                        @if (showFootnotes && aya.Comment != null)
-                                        {
-                                            <hr />
-                                            <p style=@commentStyle>
-                                                @((MarkupString)ProcessComment(aya.AyaId, aya.Comment).Replace(AyaFilter, "<span class='search-term'>" + AyaFilter + "</span>", StringComparison.OrdinalIgnoreCase))
-                                            </p>
-                                        }
+                                        <hr />
+                                        <p style=@commentStyle>@((MarkupString)ProcessComment(aya.AyaId, aya.Comment))</p>
                                     }
                                 </div>
                             </div>

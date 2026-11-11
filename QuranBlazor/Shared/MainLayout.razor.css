@@ -42,7 +42,7 @@ main {
         background-color: rgba(0, 0, 0, 0.05);
     }
 
-    .top-row ::deep a:focus, .top-row ::deep .btn-link:focus {
+    .top-row ::deep a:focus-visible, .top-row ::deep .btn-link:focus-visible {
         outline: 2px solid #6200EE;
         outline-offset: 2px;
     }
@@ -68,10 +68,6 @@ textarea:focus-visible {
 }
 
 @media (max-width: 640.98px) {
-    .top-row:not(.auth) {
-        display: none;
-    }
-
     .top-row.auth {
         justify-content: space-between;
     }

@@ -23,13 +23,15 @@
         <button title="@TransliterationService.GetDisplayText("Навигация менюси")" 
                 aria-label="@TransliterationService.GetDisplayText("Навигация менюси")" 
                 class="navbar-toggler flex-shrink-0" 
+                aria-controls="primary-navigation"
+                aria-expanded="@(!collapseNavMenu)"
                 @onclick="ToggleNavMenu">
-            <span class="navbar-toggler-icon"></span>
+            <span class="navbar-toggler-icon" aria-hidden="true"></span>
         </button>
     </div>
 </div>
 
-<div class="@NavMenuCssClass" @onclick="ToggleNavMenu" role="navigation" aria-label="@TransliterationService.GetDisplayText("Асосий навигация")">
+<div id="primary-navigation" class="@NavMenuCssClass" @onclick="ToggleNavMenu">
     <nav class="flex-column fw-bold" aria-label="@TransliterationService.GetDisplayText("Меню элементлари")">
         <div class="nav-item px-3">
             <NavLink class="nav-link" href="" Match="NavLinkMatch.All" aria-label="@TransliterationService.GetDisplayText("Бош саҳифа")">
@@ -114,11 +116,20 @@
         var cancelButton = TransliterationService.GetDisplayText("Қайтиш");
 
         var sureayetno = await DialogService.DisplayPrompt(promptTitle, promptMessage, okButton, cancelButton);
-        if (!string.IsNullOrEmpty(sureayetno) && (sureayetno.Contains(':') || sureayetno.Contains('/')))
+        if (string.IsNullOrWhiteSpace(sureayetno))
+        {
+            return;
+        }
+
+        if (sureayetno.Contains(':') || sureayetno.Contains('/'))
         {
             char delimiter = sureayetno.Contains(':') ? ':' : '/';
             var parts = sureayetno.Split(delimiter);
-            if (parts.Length == 2 && int.TryParse(parts[0], out int suraId) && int.TryParse(parts[1], out int ayaId))
+            if (parts.Length == 2
+                && int.TryParse(parts[0], out int suraId)
+                && suraId is >= 1 and <= 114
+                && int.TryParse(parts[1], out int ayaId)
+                && ayaId > 0)
             {
                 NavigationManager.NavigateTo($"AyaList?SuraId={suraId}#{ayaId}");
                 return;
